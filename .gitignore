@@ -19,3 +19,6 @@ testdata/out/
 *.tmp.png
 selftest.txt
 captest.txt
+
+# Promo video working files
+brag-output/

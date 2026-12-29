@@ -48,7 +48,14 @@ public sealed class Store
         // v3: per-slot planted times instead of growth rates.
         if (Farm.Version < 3) FarmTimer.Migrate(Farm);
         foreach (var t in Farm.Tables) FarmTimer.Normalize(t);
-        Session = Load<Session>("session-current.json") ?? new Session();
+        Session = LoadSession("session-current.json") ?? new Session();
+    }
+
+    private Session? LoadSession(string name)
+    {
+        var s = Load<Session>(name);
+        if (s != null && CashTracker.RepairZeroDrops(s) is > 0 and int n) Log.Write($"session {name}: {n} false $0 balance{(n == 1 ? "" : "s")} taken out, net {s.Net}");
+        return s;
     }
 
     private List<LockInfo> LoadSeedLocks()
@@ -149,7 +156,7 @@ public sealed class Store
     }
 
     /// <summary>The session that can be resumed, or null.</summary>
-    public Session? PeekLast() => Settings.LastSessionFile is { } n && File.Exists(Path.Combine(Dir, "sessions", n)) ? Load<Session>(Path.Combine("sessions", n)) : null;
+    public Session? PeekLast() => Settings.LastSessionFile is { } n && File.Exists(Path.Combine(Dir, "sessions", n)) ? LoadSession(Path.Combine("sessions", n)) : null;
 
     /// <summary>
     /// Brings the last session back as the current one. Money logged since this launch is added to it, and the

@@ -390,6 +390,26 @@ public static class Program
             Check("cash: ATM transfer ignored", r4 is { Kind: null } && cs.LastCash == 30_000);
             var r5 = Obs(50_000, 40 + 4 * 3600);
             Check("cash: long gap restarts", r5 is { Kind: null });
+            int day = 40 + 4 * 3600;
+            var z1 = Obs(0, day + 10); var z2 = Obs(0, day + 20);
+            Check("cash: a civilian's $0 is not spending", z1 is null or { Kind: null } && z2 == null && cs.LastCash == 50_000, $"{z1} {z2} {cs.LastCash}");
+            Check("cash: the same balance after $0 is not income", Obs(50_000, day + 30) == null);
+            Obs(0, day + 40); var z3 = Obs(42_000, day + 50);
+            Check("cash: real spending around $0 is still counted", z3 is { Kind: MoneyKind.Expense, Amount: 8_000 }, z3?.ToString() ?? "null");
+            var fresh = new Session(); var ft = new CashTracker(); ft.Observe(fresh, 0, t0, false, false, null); ft.Observe(fresh, 0, t0, false, false, null);
+            Check("cash: $0 is no starting point", fresh.LastCash == null);
+
+            // A session from 0.2.3: 100k, spend 10k, civilian (-90k), back with 97k (+97k), laundered 5k, spend 7k, civilian (-90k).
+            Session Old(params (MoneyKind K, long A, string S)[] ev) { var o = new Session { LastCash = 0, LastCashAt = t0 }; foreach (var (k, a, w) in ev) o.Events.Add(new MoneyEvent { Kind = k, Amount = a, Source = w }); return o; }
+            var os = Old((MoneyKind.Expense, 10_000, "Black Market"), (MoneyKind.Expense, 90_000, "Selection"), (MoneyKind.Income, 97_000, "Cash in"),
+                         (MoneyKind.Income, 5_000, "Laundered cash"), (MoneyKind.Expense, 7_000, "Black Market"), (MoneyKind.Expense, 90_000, "Selection"));
+            int fixedN = CashTracker.RepairZeroDrops(os);
+            Check("cash repair: false drops taken out", fixedN == 2 && os.Net == -10_000 + 7_000 + 5_000 - 7_000 && os.LastCash == 90_000 && os.Events.Count == 4, $"{fixedN} net {os.Net} last {os.LastCash} n {os.Events.Count}");
+            Check("cash repair: running it again changes nothing", CashTracker.RepairZeroDrops(os) == 0 && os.Events.Count == 4);
+            var ol = Old((MoneyKind.Expense, 50_000, "Selection"), (MoneyKind.Income, 30_000, "Cash in"), (MoneyKind.Expense, 30_000, "Selection"));
+            Check("cash repair: less money back becomes spending", CashTracker.RepairZeroDrops(ol) == 2 && ol.Net == -20_000 && ol.Events is [{ Kind: MoneyKind.Expense, Amount: 20_000 }], $"net {ol.Net}");
+            var ok = Old((MoneyKind.Income, 40_000, "Cash in"), (MoneyKind.Expense, 15_000, "Black Market")); ok.LastCash = 60_000;
+            Check("cash repair: a healthy session is left alone", CashTracker.RepairZeroDrops(ok) == 0 && ok.Net == 25_000 && ok.LastCash == 60_000);
             var g = new Rectangle(0, 0, 2000, 1125);
             OcrLine Ln(string t, int x) => new(t, new Rectangle(x, 50, 80, 14), 14);
             Check("cash format: grouped balance read", ScreenReader.FindCash(new() { Ln("$297.150", 1880) }, g) == 297_150);
