@@ -6,7 +6,7 @@ A small, quiet overlay for the Steam game ROB RUN. Rest the mouse on an item and
 
 1. Download **[RobRunOverlay-win-Setup.exe](https://github.com/HENGUCRAFTS/robrun-overlay/releases/latest)** from the latest release.
 2. Run it. Windows may say "Windows protected your PC", because the program is not signed. Click **More info**, then **Run anyway**.
-3. Start the overlay, then start the game.
+3. Start the overlay, then start the game. Set the game to **borderless windowed**: nothing can draw on top of exclusive fullscreen.
 
 It needs 64-bit Windows 10 (version 2004) or newer, and the game in English.
 
