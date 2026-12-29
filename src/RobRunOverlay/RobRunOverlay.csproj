@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>RobRunOverlay</AssemblyName>
+    <RootNamespace>RobRunOverlay</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>0.2.2</Version>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <Product>ROB RUN Overlay</Product>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <!-- The public GitHub repo tools\release.ps1 publishes to and installed copies update from. -->
+    <UpdateRepo>https://github.com/HENGUCRAFTS/robrun-overlay</UpdateRepo>
+    <!-- Line numbers in friends' logs, without this PC's folder names in the exe. -->
+    <DebugType>embedded</DebugType>
+    <PathMap>$(MSBuildProjectDirectory)=src</PathMap>
+    <InvariantGlobalization>false</InvariantGlobalization>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Velopack" Version="1.2.161" />
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <AssemblyMetadata Include="UpdateRepo" Value="$(UpdateRepo)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="seed\*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="seed\*.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

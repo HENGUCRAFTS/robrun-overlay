@@ -1,0 +1,670 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace RobRunOverlay.Core;
+
+public sealed record HoverInfo(Tooltip Tip, ItemInfo Item, LockMatch? Match, List<(CollectionSet Set, SetItem Need)> Sets, int Rank, int RankOf)
+{
+    public LockInfo? Lock => Match?.Lock;
+}
+
+/// <summary>
+/// The read loop. It only looks at the screen: foreground window, cursor, key state and pixels.
+/// No handle to the game process is opened, so EasyAntiCheat has nothing to object to.
+/// </summary>
+public sealed class Engine
+{
+    private readonly Store _s;
+    private readonly Ocr _ocr;
+
+    public event Action<Rectangle?>? GameRect;            // null = hide overlay
+    public event Action<HoverInfo?>? Hover;
+    public event Action<bool>? FarmVisible;
+    public event Action<string>? Toast;
+    public event Action? SessionChanged;
+
+    public volatile bool Paused;
+    public volatile bool FarmPinned;
+
+    private IntPtr _game;
+    private DateTime _gameLookup = DateTime.MinValue;
+    private Native.POINT _lastPos;
+    private bool _menu;                  // a menu with a mouse pointer is open: check often
+    private DateTime _rectAt = DateTime.MinValue;
+    internal Func<Rectangle, Bitmap> GrabScreen = Ocr.Grab;   // tests put their own pictures here
+    private (Rectangle Area, PixelGrid Look, string? Print, Tooltip Tip)? _open;   // the item box the card belongs to
+    private readonly Dictionary<string, Tooltip> _readBefore = new();              // boxes read earlier, by their exact looks
+    private string? _unreadable;         // a box that gave no item: not read again and again
+    private readonly Ocr _ocrBack = new();
+    private (Task<FullRead> Read, DateTime Started)? _full;
+    private readonly HoverSchedule _hoverPlan = new();
+    private string _hoverKey = "";      // what the card shows, so a second look that agrees changes nothing
+    private string? _hoverLearned;      // an item first seen by this hover: dropped again if the next look reads another name
+    private DateTime _lastFull = DateTime.MinValue, _lastFarm = DateTime.MinValue, _lastSave = DateTime.Now;
+    private ScreenFacts? _facts;
+    private bool _dirty;
+    private string _lastTitle = ""; private DateTime _lastTitleAt;
+    private bool _eWas, _lbWas;
+    private long _lastDeal; private (long Amount, DateTime At)? _pendingSale;
+    private (long Amount, string What, DateTime At)? _pendingBuy;
+    private DateTime _farmUntil = DateTime.MinValue, _farmScreenAt = DateTime.MinValue;
+    private readonly object _farmGate = new();
+    private FarmTable? _boostTable;
+    private bool _farmShown;
+    private bool _hoverShown;
+    private readonly CashTracker _cash = new();
+    private Session? _cashSession;
+    private DateTime _atmAt = DateTime.MinValue, _fenceAt = DateTime.MinValue;
+    private bool _cashOnScreen;
+    private int _purpleHits;
+    private FarmTable? _lastTable; private DateTime _growAt = DateTime.MinValue; private string _growKey = "";
+    private List<BoostTile> _boosts = new(); private DateTime _boostAt = DateTime.MinValue;
+    private string _growPending = "", _boostPending = "", _boostDone = "";
+    private (List<BoostTile> Tiles, DateTime At)? _unassignedBoosts;
+
+    public Engine(Store s, Ocr ocr) { _s = s; _ocr = ocr; }
+    internal void SetFactsForTest(ScreenFacts f) => _facts = f;
+
+    /// <summary>One round of every scan on a given screen area, for the memory test.</summary>
+    internal async Task DebugCycle(Rectangle game, Point cursor)
+    {
+        double ui = game.Height / 1080.0;
+        await HoverTick(game, cursor, ui, DateTime.Now);
+        await ScanTooltip(game, cursor, ui);
+        await ScanFull(game, ui);
+        await ScanFarm(game);
+    }
+
+    public Task Run(CancellationToken ct) => Task.Run(async () =>
+    {
+        Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+        while (!ct.IsCancellationRequested)
+        {
+            try { await Tick(); }
+            catch (Exception ex) { Log.Write("tick: " + ex); await Task.Delay(1000, ct); }
+            TrimMemory();
+            await Task.Delay(_menu ? 15 : 50, ct).ContinueWith(_ => { });
+        }
+    }, ct);
+
+    private DateTime _trimAt = DateTime.MinValue;
+
+    /// <summary>
+    /// Safety net: screen reads make a lot of short-lived garbage, and the collector can let it pile up to gigabytes
+    /// on a PC with plenty of RAM. Past 200 MB, collect now.
+    /// </summary>
+    internal void TrimMemory()
+    {
+        if (DateTime.Now - _trimAt < TimeSpan.FromSeconds(5)) return;
+        _trimAt = DateTime.Now;
+        if (GC.GetTotalMemory(false) < 200L * 1024 * 1024) return;
+        System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+        GC.Collect(2, GCCollectionMode.Forced, blocking: true, compacting: true);
+    }
+
+    private IntPtr FindGame()
+    {
+        if (_game != IntPtr.Zero && Native.IsWindow(_game) && DateTime.Now - _gameLookup < TimeSpan.FromSeconds(5)) return _game;
+        _gameLookup = DateTime.Now;
+        _game = IntPtr.Zero;
+        foreach (var p in Process.GetProcessesByName(_s.Settings.ProcessName))
+        {
+            using (p) if (p.MainWindowHandle != IntPtr.Zero) { _game = p.MainWindowHandle; break; }
+        }
+        return _game;
+    }
+
+    private async Task Tick()
+    {
+        var hwnd = FindGame();
+        if (hwnd == IntPtr.Zero || Paused || Native.GetForegroundWindow() != hwnd)
+        {
+            GameRect?.Invoke(null); HideHover(); _menu = false;
+            await Task.Delay(400);
+            return;
+        }
+        Native.GetClientRect(hwnd, out var cr);
+        var tl = new Native.POINT(); Native.ClientToScreen(hwnd, ref tl);
+        var game = new Rectangle(tl.X, tl.Y, cr.Width, cr.Height);
+        if (game.Width < 200 || game.Height < 200) { GameRect?.Invoke(null); return; }
+        if (DateTime.Now - _rectAt > TimeSpan.FromMilliseconds(50)) { _rectAt = DateTime.Now; GameRect?.Invoke(game); }
+        double ui = game.Height / 1080.0;
+
+        bool shown = Native.CursorVisible(out var pos);
+        var center = new Point(game.Left + game.Width / 2, game.Top + game.Height / 2);
+        bool nearCenter = Math.Abs(pos.X - center.X) < 4 && Math.Abs(pos.Y - center.Y) < 4;
+        bool menu = _menu = shown || !nearCenter;
+
+        bool e = Native.KeyDown(0x45), lb = Native.KeyDown(0x01);
+        bool ePressed = e && !_eWas, clicked = lb && !_lbWas;
+        _eWas = e; _lbWas = lb;
+        var now = DateTime.Now;
+
+        if (menu)
+        {
+            if (Math.Abs(pos.X - _lastPos.X) > 5 || Math.Abs(pos.Y - _lastPos.Y) > 5)
+            {
+                _lastPos = pos; _hoverPlan.Restart(now);
+            }
+            if (_s.Settings.AutoHoverCard) await HoverTick(game, new Point(pos.X, pos.Y), ui, now); else HideHover();
+
+            if (ePressed || clicked)
+            {
+                OnPress(ePressed, clicked, new Point(pos.X, pos.Y));
+                _hoverPlan.Restart(now);   // the item under a still mouse can change: a stash opened, an item moved
+            }
+            // A grow table or Modify screen open (seen in the last 20 s): read every 400 ms so tables and boosts land fast.
+            int every = _pendingSale != null || _pendingBuy != null ? 350 : now - _farmScreenAt < TimeSpan.FromSeconds(20) ? 400 : 1300;
+            if (now - _lastFull > TimeSpan.FromMilliseconds(every))
+            {
+                StartFull(game, ui, now);
+            }
+        }
+        else
+        {
+            HideHover();
+            if (_pendingSale != null || _pendingBuy != null) StartFull(game, ui, now);
+            if (now - _lastFarm > TimeSpan.FromMilliseconds(900))
+            {
+                _lastFarm = now;
+                await ScanFarm(game);
+            }
+        }
+        FinishFull();
+
+        bool farm = FarmPinned || now < _farmUntil;
+        if (farm != _farmShown) { _farmShown = farm; FarmVisible?.Invoke(farm); }
+
+        // Save on changes, and at least once a minute so a crash loses little and the session's end time is known.
+        if ((_dirty && now - _lastSave > TimeSpan.FromSeconds(8)) || now - _lastSave > TimeSpan.FromSeconds(60)) { _lastSave = now; _dirty = false; _s.Save(); }
+    }
+
+    /// <summary>
+    /// Follows the game's own item box, not the mouse. While that box looks the same, the card stays, wherever the
+    /// mouse goes; the moment it changes or closes, so does the card.
+    /// </summary>
+    internal async Task HoverTick(Rectangle game, Point cursor, double ui, DateTime now)
+    {
+        if (_open is { } o)
+        {
+            using var b = GrabScreen(o.Area);
+            if (new PixelGrid(b, o.Area.Location).Same(o.Look))
+            {
+                // Unchanged on a second look, so it was not mid-animation: safe to remember.
+                if (o.Print != null && !_readBefore.ContainsKey(o.Print)) { if (_readBefore.Count > 400) _readBefore.Clear(); _readBefore[o.Print] = o.Tip; }
+                return;
+            }
+        }
+
+        if (TipFinder.Find(GrabScreen, game, cursor, ui) is { } box)
+        {
+            var around = box; around.Inflate((int)(10 * ui), (int)(10 * ui)); around.Intersect(game);
+            using var shot = GrabScreen(around);
+            var inner = box; inner.Inflate(-(int)(4 * ui), -(int)(4 * ui));
+            PixelGrid look;
+            using (var cut = shot.Clone(new Rectangle(inner.X - around.X, inner.Y - around.Y, inner.Width, inner.Height), shot.PixelFormat)) look = new PixelGrid(cut, inner.Location);
+            string? print = look.Fingerprint();
+            if (print == null || print != _unreadable)
+            {
+                if (print == null || !_readBefore.TryGetValue(print, out var tip)) tip = await ReadTip(_ocr, shot, around.Location, cursor, ui);
+                if (tip != null)
+                {
+                    if (_open == null || _open.Value.Tip.Title != tip.Title) _hoverLearned = null;
+                    // Remembered boxes may have been somewhere else on screen.
+                    tip = tip with { Box = box };
+                    _open = (inner, look, print, tip); _unreadable = null;
+                    ShowTip(tip, cursor, ui);
+                    return;
+                }
+                _unreadable = print;
+            }
+        }
+
+        // No box of the usual shape. An unusual one is still found the slow way, by reading the area around a still mouse.
+        if (_hoverPlan.Due(now))
+        {
+            bool found = await ScanTooltip(game, cursor, ui);
+            _hoverPlan.Looked(DateTime.Now, found);
+            if (!found) HideHover();
+        }
+        else if (_open != null) HideHover();
+    }
+
+    private void HideHover() { _open = null; _hoverKey = ""; if (_hoverShown) { _hoverShown = false; Hover?.Invoke(null); } }
+
+    // ---------------- tooltip ----------------
+
+    /// <summary>
+    /// The tooltip near the cursor, fully read: name, rarity and price. Null when there is none, or it is still too
+    /// faint to read. The live overlay and --test both use this.
+    /// </summary>
+    public static async Task<Tooltip?> ReadTip(Ocr ocr, Bitmap shot, Point origin, Point cursor, double ui)
+    {
+        var lines = await ocr.ReadAsync(shot, origin, ui < 1.15 ? 1.5 : 1.15);
+        var tip = ScreenReader.FindTooltip(lines, shot, origin, cursor, ui);
+        if (tip == null) return null;
+        var title = RefineTitle(ocr, shot, origin, tip, ui);
+        var amount = ReadTipPrice(ocr, shot, origin, tip, ui);
+        var (price, votes) = await amount;
+        tip = await title;
+        if (tip.Title.Count(char.IsLetter) < 3) return null;   // no title, or a price read as one ("925.000")
+        // The first read often turns "$2" into one digit ("0.570"), so the amount is read again on its own.
+        // One reading with the $ is enough when it only corrects the front of the first one.
+        if (price > 0 && (votes >= 2 || tip.Price == 0 || price % 1000 == tip.Price % 1000)) tip = tip with { Price = price };
+        return tip;
+    }
+
+    /// <summary>True when a tooltip was read.</summary>
+    private async Task<bool> ScanTooltip(Rectangle game, Point cursor, double ui)
+    {
+        var region = Rectangle.Intersect(game, Rectangle.FromLTRB(
+            cursor.X - (int)(560 * ui), cursor.Y - (int)(460 * ui), cursor.X + (int)(640 * ui), cursor.Y + (int)(460 * ui)));
+        if (region.Width < 50 || region.Height < 50) return false;
+        using var shot = GrabScreen(region);
+        var tip = await ReadTip(_ocr, shot, region.Location, cursor, ui);
+        if (tip == null) return false;
+        // Watch the part with the text; the measured edges of an unusual box may be off.
+        var area = Rectangle.Intersect(Rectangle.Union(tip.TitleBox, tip.PriceBox), region);
+        if (area.Width > 20 && area.Height > 10)
+            using (var cut = shot.Clone(new Rectangle(area.X - region.X, area.Y - region.Y, area.Width, area.Height), shot.PixelFormat)) _open = (area, new PixelGrid(cut, area.Location), null, tip);
+        ShowTip(tip, cursor, ui);
+        return true;
+    }
+
+    private void ShowTip(Tooltip tip, Point cursor, double ui)
+    {
+
+        // Hovering a boost on the Modify screen: its tooltip names the exact %, kept for the table that screen belongs to.
+        if (DateTime.Now - _boostAt < TimeSpan.FromSeconds(4) && (_boostTable ?? (DateTime.Now - _growAt < TimeSpan.FromSeconds(45) ? _lastTable : null)) is { } bt
+            && FarmLogic.PercentIn(tip.Description) is int pct)
+        {
+            int k = _boosts.FindIndex(b => b.Box.Contains(cursor));
+            if (k >= 0 && pct is > 0 and < 200) { FarmTimer.Normalize(bt); bt.BoostPercent[k] = pct; _dirty = true; SessionChanged?.Invoke(); }
+        }
+        bool known = _s.FindItem(tip.Title) != null;
+        // A look at a half-faded tooltip can misread the name: forget that one once a later look reads another.
+        if (_hoverLearned is { } old && !known) { _s.Items.Remove(old); _hoverLearned = null; }
+        var info = Learn(tip, null, cursor, ui);
+        if (!known) _hoverLearned = info.Item.Name;
+        string key = $"{info.Item.Name}|{tip.Price}|{tip.Rarity}|{info.Lock?.Id}|{tip.Description}|{tip.Box.X / 40},{tip.Box.Y / 40}";   // the place too: the same item in another slot
+        if (_hoverShown && key == _hoverKey) return;
+        _hoverShown = true; _hoverKey = key;
+        Hover?.Invoke(info);
+    }
+
+    /// <summary>The amount after "PRICE ~" in the display font, read on its own, and how many of the readings agree.</summary>
+    public static async Task<(long Price, int Votes)> ReadTipPrice(Ocr ocr, Bitmap shot, Point origin, Tooltip tip, double ui)
+    {
+        var pb = tip.PriceBox;
+        if (pb.IsEmpty) return (0, 0);
+        int end = ScreenReader.TextEnd(shot, origin, pb, ui);
+        if (end < 0) return (0, 0);
+        // The whole "PRICE ~ $500" row: OCR will not find a lone short word, but reads the row.
+        var local = Rectangle.FromLTRB(pb.Left - origin.X - (int)(6 * ui), pb.Top - origin.Y - (int)(6 * ui),
+                                       end - origin.X + (int)(6 * ui), pb.Bottom - origin.Y + (int)(6 * ui));
+        if (local.Width < 10) return (0, 0);
+        return ScreenReader.VotePrice(await ocr.ReadSizesAsync(shot, local, pb.Height, 14, 16, 18, 20, 22, 24, 28, 34, 42), tip.Price);
+    }
+
+    /// <summary>The first read of the italic title is unreliable; re-read its strip on its own.</summary>
+    public static async Task<Tooltip> RefineTitle(Ocr ocr, Bitmap shot, Point origin, Tooltip tip, double ui)
+    {
+        var tb = tip.TitleBox;
+        var local = Rectangle.FromLTRB(tb.Left - origin.X - (int)(10 * ui), tb.Top - origin.Y - (int)(7 * ui),
+                                       tb.Right - origin.X + (int)(70 * ui), tb.Bottom - origin.Y + (int)(7 * ui));
+        var better = await ocr.ReadHeadingAsync(shot, local);
+        return better == null ? tip : tip with { Title = ScreenReader.CleanTitle(better) };
+    }
+
+    private readonly Dictionary<string, string> _headerCache = new();
+
+    /// <summary>Panel headers use the italic display font too. Re-read each once, keyed by raw text and position.</summary>
+    public static async Task<List<(string Header, Rectangle Box)>> RefineHeaders(Ocr ocr, Bitmap shot, Point origin, List<(string Header, Rectangle Box)> raw, Dictionary<string, string> cache)
+    {
+        var outList = new List<(string, Rectangle)>();
+        foreach (var (text, box) in raw)
+        {
+            string key = $"{text}@{box.X / 8},{box.Y / 8}";
+            if (!cache.TryGetValue(key, out var clean))
+            {
+                var local = Rectangle.FromLTRB(box.Left - origin.X - 8, box.Top - origin.Y - 6, box.Right - origin.X + 40, box.Bottom - origin.Y + 6);
+                clean = (await ocr.ReadHeadingAsync(shot, local))?.Trim() ?? text;
+                if (cache.Count > 200) cache.Clear();
+                cache[key] = clean;
+            }
+            outList.Add((clean, box));
+        }
+        return outList;
+    }
+
+    public HoverInfo Learn(Tooltip tip, (int W, int H)? size, Point cursor, double ui)
+    {
+        var item = _s.FindItem(tip.Title);
+        if (item == null)
+        {
+            item = new ItemInfo { Name = tip.Title };
+            _s.Items[item.Name] = item;
+            Log.Write($"learned item: {tip.Title} {tip.Rarity} {tip.Price}");
+        }
+        bool fresh = _lastTitle != item.Name || DateTime.Now - _lastTitleAt > TimeSpan.FromSeconds(4);
+        _lastTitle = item.Name; _lastTitleAt = DateTime.Now;
+        if (tip.Price > 0) item.Price = tip.Price;
+        if (tip.Rarity != Rarity.Unknown) item.Rarity = tip.Rarity;
+        if (tip.Description.Length > 0) item.Description = tip.Description;
+        if (size is { } sz && (item.Slots == 0 || sz.W * sz.H <= item.Slots)) { item.W = sz.W; item.H = sz.H; }
+        if (fresh)
+        {
+            item.Seen++; item.LastSeen = DateTime.Now;
+            if (_facts != null && ScreenReader.ContainerAt(_facts with { Headers = _facts.Headers.Where(h => !tip.Box.IntersectsWith(h.Box)).ToList() }, cursor, ui) is { } where)
+                item.FoundIn[where] = item.FoundIn.GetValueOrDefault(where) + 1;
+        }
+        LockMatch? lk = tip.OpensLine != null ? _s.FindOrAddLock(tip.OpensLine, tip.Title, tip.Rarity) : null;
+        var sets = _s.SetsContaining(item.Name).ToList();
+        var ranked = _s.Items.Values.Where(i => i.PerSlot > 0).OrderByDescending(i => i.PerSlot).ToList();
+        int rank = item.PerSlot > 0 ? ranked.FindIndex(i => i == item) + 1 : 0;
+        _dirty = true;
+        return new HoverInfo(tip, item, lk, sets, rank, ranked.Count);
+    }
+
+    // ---------------- money ----------------
+
+    private void OnPress(bool e, bool click, Point p)
+    {
+        if (_facts == null) return;
+        if (_facts.FencePanel && _lastDeal > 0 && (e || (click && _facts.DealButton is { } b && Inflate(b, 12).Contains(p))))
+        {
+            _pendingSale = (_lastDeal, DateTime.Now);
+            _lastFull = DateTime.MinValue;
+        }
+        // With the cash balance on screen, its change is the exact cost: no need to guess from button clicks.
+        if (click && !_cashOnScreen && _buyButtons.FirstOrDefault(bb => Inflate(bb.Box, 8).Contains(p)) is { Amount: > 0 } buy)
+        {
+            _pendingBuy = (buy.Amount, buy.What, DateTime.Now);
+            _lastFull = DateTime.MinValue;
+        }
+    }
+
+    private static Rectangle Inflate(Rectangle r, int by) { r.Inflate(by, by); return r; }
+
+    private List<(Rectangle Box, long Amount, string What)> _buyButtons = new();
+
+    /// <summary>Everything read from one picture of the whole game window.</summary>
+    private sealed record FullRead(Bitmap Shot, Rectangle Game, double Ui, List<OcrLine> Lines, ScreenFacts Facts, List<OcrLine>? Cash, long? Desk) : IDisposable
+    {
+        public void Dispose() => Shot.Dispose();
+    }
+
+    /// <summary>Reads the whole window beside the main loop, so a card never waits for it.</summary>
+    private void StartFull(Rectangle game, double ui, DateTime now)
+    {
+        if (_full != null) return;
+        _lastFull = now;
+        _full = (Task.Run(() => ReadFull(_ocrBack, game, ui)), now);
+    }
+
+    /// <summary>Uses a finished read. This part changes the session and farm, so it runs in the main loop.</summary>
+    private void FinishFull()
+    {
+        if (_full is not { } f || !f.Read.IsCompleted) return;
+        _full = null;
+        if (f.Read.IsFaulted) { Log.Write("full read: " + f.Read.Exception?.GetBaseException()); return; }
+        using var r = f.Read.Result;
+        // A picture from before a click on a button cannot tell what the click did.
+        if (_pendingSale is { } s && s.At > f.Started || _pendingBuy is { } b && b.At > f.Started) { _lastFull = DateTime.MinValue; return; }
+        ApplyFull(r);
+    }
+
+    private async Task ScanFull(Rectangle game, double ui)
+    {
+        using var r = await ReadFull(_ocrBack, game, ui);
+        ApplyFull(r);
+    }
+
+    private async Task<FullRead> ReadFull(Ocr ocr, Rectangle game, double ui)
+    {
+        var shot = GrabScreen(game);
+        try
+        {
+            var lines = await ocr.ReadAsync(shot, game.Location, ui < 0.9 ? 1.3 : 1.0);
+            var f = ScreenReader.ReadScreen(lines);
+            f = f with { Headers = await RefineHeaders(ocr, shot, game.Location, f.Headers, _headerCache) };
+            return new FullRead(shot, game, ui, lines, f, await ReadCash(ocr, shot, game), await ReadDesk(ocr, shot, game, lines));
+        }
+        catch { shot.Dispose(); throw; }
+    }
+
+    private void ApplyFull(FullRead r)
+    {
+        var (shot, game, ui, lines, f, _, _) = r;
+        _facts = f;
+
+        if (f.FenceBonus is { } bonus && bonus != _s.Settings.FenceBonusPercent) { _s.Settings.FenceBonusPercent = bonus; _dirty = true; }
+        if (f.BagValue is { } bag && bag != _s.Session.LastBagValue) { _s.Session.LastBagValue = bag; _dirty = true; SessionChanged?.Invoke(); }
+        if (f.FencePanel) _fenceAt = DateTime.Now;
+        if (lines.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l.Upper, @"^\s*(WITHDRAW|DEPOSIT)(\s+ALL)?\s*$"))) _atmAt = DateTime.Now;
+
+        // Shop buttons such as "BUY $25.000": remembered so a click on one can be logged as spending.
+        _buyButtons = lines.Where(l => System.Text.RegularExpressions.Regex.IsMatch(l.Upper, @"^\s*(BUY|PURCHASE|PAY|RENT|UNLOCK|RESEARCH)\b"))
+                           .Select(l => (l.Box, ScreenReader.FindMoney(l.Text) ?? 0, l.Text.Trim())).ToList();
+
+        long current = f.DealTotal ?? 0;
+        if (_pendingSale is { } ps)
+        {
+            if (!f.FencePanel || current == 0)
+            {
+                AddMoney(MoneyKind.Income, ps.Amount, "Fence sale");
+                _pendingSale = null; _lastDeal = 0;
+            }
+            else if (DateTime.Now - ps.At > TimeSpan.FromSeconds(3)) _pendingSale = null;   // pressed, nothing happened
+        }
+        if (f.FencePanel) { if (current > 0) _lastDeal = current; }
+        else _lastDeal = 0;
+
+        ApplyCash(r.Cash, game);
+        if (r.Desk is { } desk) { SyncCashSession(); _dirty = true; Apply(_cash.ObserveDesk(_s.Session, desk)); }
+        ReadFarmScreens(shot, game, lines, f, ui);
+
+        if (_pendingBuy is { } pb)
+        {
+            bool stillThere = _buyButtons.Any(b => b.What == pb.What);
+            if (!stillThere || DateTime.Now - pb.At > TimeSpan.FromSeconds(1.5))
+            {
+                // A buy button that vanished or stayed: either way the click went through once.
+                AddMoney(MoneyKind.Expense, pb.Amount, pb.What);
+                _pendingBuy = null;
+            }
+        }
+    }
+
+    /// <summary>The top-right strip with the balance (already in the full grab), read larger.</summary>
+    private static async Task<List<OcrLine>?> ReadCash(Ocr ocr, Bitmap shot, Rectangle game)
+    {
+        var strip = ScreenReader.CashStrip(game);
+        var local = new Rectangle(strip.X - game.X, strip.Y - game.Y, strip.Width, strip.Height);
+        local.Intersect(new Rectangle(0, 0, shot.Width, shot.Height));
+        if (local.IsEmpty) return null;
+        using var crop = shot.Clone(local, shot.PixelFormat);
+        return await ocr.ReadAsync(crop, strip.Location, 2.0);
+    }
+
+    /// <summary>Logs what changed in the balance.</summary>
+    private void ApplyCash(List<OcrLine>? lines, Rectangle game)
+    {
+        if (lines == null) return;
+        long? cash = ScreenReader.FindCash(lines, game);
+        _cashOnScreen = cash != null;
+        if (cash is not long v || _pendingSale != null) return;     // a fence sale is being logged: wait for it
+
+        SyncCashSession();
+        var now = DateTime.Now;
+        _dirty = true;
+        Apply(_cash.Observe(_s.Session, v, now, now - _atmAt < TimeSpan.FromSeconds(20), now - _fenceAt < TimeSpan.FromSeconds(20), ShopName()));
+    }
+
+    private void SyncCashSession()
+    {
+        if (!ReferenceEquals(_cashSession, _s.Session)) { _cashSession = _s.Session; _cash.Reset(); }
+    }
+
+    private void Apply(CashTracker.Result? r)
+    {
+        if (r == null) return;
+        if (r.Kind is { } k) { AddMoney(k, r.Amount, r.Note, fromCash: true); return; }
+        Log.Write("cash: " + r.Note);
+        if (r.Note.Contains("tracking") || r.Note.StartsWith("Took")) Toast?.Invoke(r.Note);
+        SessionChanged?.Invoke();
+    }
+
+    /// <summary>The laundering desk's Storage figure: more is laundered income, less is cash taken to your wallet.</summary>
+    private static async Task<long?> ReadDesk(Ocr ocr, Bitmap shot, Rectangle game, List<OcrLine> lines)
+    {
+        var line = ScreenReader.DeskAmountLine(lines);
+        if (line == null) return null;
+        var local = new Rectangle(line.Box.X - game.X, line.Box.Y - game.Y, line.Box.Width, line.Box.Height);
+        var wide = local; wide.Inflate(line.Box.Height * 2, line.Box.Height / 2);
+        if (Mask.Hits(new Rectangle(wide.X + game.X, wide.Y + game.Y, wide.Width, wide.Height))) return null;
+        return await ocr.ReadAmountAsync(shot, local) ?? ScreenReader.ParseDisplayAmount(line.Text);
+    }
+
+    /// <summary>Grow table and Modify screens: plants, their growth bars, and the table's speed boosts.</summary>
+    private void ReadFarmScreens(System.Drawing.Bitmap shot, Rectangle game, List<OcrLine> lines, ScreenFacts f, double ui)
+    {
+        if (!FarmLogic.IsGrowScreen(lines, f.Headers)) { _growPending = ""; _growKey = ""; return; }
+        var now = DateTime.Now;
+        _farmUntil = now.AddSeconds(20);
+        _farmScreenAt = now;
+        if (FarmLogic.BoostCaption(lines) is { } cap)
+        {
+            var tiles = FarmLogic.ReadBoosts(cap, shot, game.Location, ui);
+            _boosts = tiles; _boostAt = now;
+            Icons.OnModifyScreen(shot, game.Location, tiles, ui);
+            string bkey = string.Join(",", tiles.Select(x => x.Installed ? x.Rarity.ToString() : "-"));
+            if (tiles.Count < 3 || bkey != _boostPending) { _boostPending = bkey; return; }   // same read twice: not mid-animation
+            if (_boostDone == bkey) return;                                                    // this Modify screen is already handled
+            _boostDone = bkey; _boostTable = null;
+            // The Modify screen does not say which table it is: it belongs to the table opened just before it,
+            // or, failing that, the one opened just after.
+            if (_lastTable is { } lt && now - _growAt < TimeSpan.FromSeconds(45) && !_lastTableHasBoosts) AssignBoosts(lt, tiles);
+            else _unassignedBoosts = (tiles, now);
+            return;
+        }
+        _boostDone = ""; _boostPending = ""; _boostTable = null;
+        var bag = f.Headers.Where(h => h.Header.Trim().ToUpperInvariant() == "BAG").Select(h => h.Box.Left).DefaultIfEmpty(int.MaxValue).Min();
+        var takes = FarmLogic.TakeButtons(lines, f.Headers).Where(b => b.Right < bag).ToList();
+        var bounds = FarmLogic.GrowBounds(f.Headers, game.Right, game.Bottom);
+        var plants = FarmLogic.ReadPlants(takes, shot, game.Location, ui, bounds);
+        if (plants.Count == 0) return;
+        Icons.OnGrowScreen(shot, game.Location, plants, ui);
+        var reads = FarmLogic.SlotReads(plants, bounds, ui);
+        string key = string.Join(",", reads.Select(r => $"{r.Slot}:{r.Rarity}"));
+        if (key != _growPending) { _growPending = key; return; }                            // same plants twice: screen settled
+        if (key == _growKey && now - _growAt < TimeSpan.FromSeconds(6)) { _growAt = now; return; }   // same screen still open
+        _growKey = key; _growAt = now;
+
+        ReadResult res;
+        lock (_farmGate) res = FarmTimer.ApplyRead(_s.Farm, reads, now);
+        string bars = string.Join(" ", reads.Select(r => $"{r.Slot}:{r.Rarity}:{r.Progress:0.00}"));
+        if (res.Table is not { } t)
+        {
+            _lastTable = null;
+            Log.Write($"farm: no table matches [{bars}]");
+            Toast?.Invoke("Could not tell which table this is. Set your tables in Ctrl+Shift+O → Weed farm.");
+            return;
+        }
+        _lastTable = t; _lastTableHasBoosts = false; _dirty = true;
+        if (_unassignedBoosts is { } ub && now - ub.At < TimeSpan.FromSeconds(45)) { AssignBoosts(t, ub.Tiles); _unassignedBoosts = null; }
+        var ready = FarmTimer.ReadyAt(_s.Farm, t);
+        string eta = ready is DateTime r ? (r <= now ? "READY" : "ready in " + FarmTimer.Short(r - now)) : "not timed";
+        Log.Write($"farm: {t.Name} {res.What} [{bars}] grow={_s.Farm.GrowMinutes:0.0}min{(res.LearnedMinutes is double lm ? $" measured={lm:0.0}" : "")}");
+        string learned = res.LearnedMinutes != null ? $" · grow time {_s.Farm.GrowMinutes:0} min" : "";
+        Toast?.Invoke(res.What switch
+        {
+            "new" => $"{t.Name} added: {t.Planted} plants · {eta}",
+            "restarted" => $"{t.Name} harvested: timer restarted · {eta}",
+            _ => $"{t.Name}: {eta}{learned}",
+        });
+        SessionChanged?.Invoke();
+    }
+
+    private bool _lastTableHasBoosts;
+
+    private void AssignBoosts(FarmTable t, List<BoostTile> tiles)
+    {
+        _lastTableHasBoosts = true; _boostTable = t;
+        if (t.Manual)
+        {
+            // Set by hand in the farm editor: the hand-made boosts win.
+            Toast?.Invoke($"{t.Name} is set by hand: boosts kept (+{t.SpeedBonus * 100:0}% speed)");
+            return;
+        }
+        lock (_farmGate) FarmLogic.ApplyBoosts(t, tiles);
+        _dirty = true;
+        var names = new[] { "UV lamp", "pump", "fan" }.Where((_, i) => tiles[i].Installed).ToList();
+        Toast?.Invoke($"{t.Name} boosts: {(names.Count == 0 ? "none" : string.Join(", ", names))} (+{t.SpeedBonus * 100:0}% speed)");
+        Log.Write($"farm: {t.Name} boosts {string.Join(",", tiles.Select(x => x.Installed ? x.Rarity.ToString() : "-"))}");
+        SessionChanged?.Invoke();
+    }
+
+    /// <summary>The screen's big title, e.g. BLACK MARKET, to label spending.</summary>
+    private string? ShopName() =>
+        _facts?.Headers.Where(h => h.Header.Length >= 4).OrderBy(h => h.Box.Top).Select(h => h.Header).FirstOrDefault(h => h.Contains(' ') || h.Length > 6);
+
+    public void AddMoney(MoneyKind kind, long amount, string source, bool auto = true, bool fromCash = false)
+    {
+        if (amount <= 0) return;
+        if (!fromCash) _cash.NoteLogged(kind, amount);
+        _s.Session.Events.Add(new MoneyEvent { Kind = kind, Amount = amount, Source = source, Auto = auto });
+        _dirty = true;
+        Log.Write($"money {kind} {amount} {source}");
+        Toast?.Invoke($"{(kind == MoneyKind.Income ? "+" : "−")}{Fmt.Full(amount)}  ·  {source}");
+        SessionChanged?.Invoke();
+    }
+
+    // ---------------- farm ----------------
+
+    private async Task ScanFarm(Rectangle game)
+    {
+        // The farm room is lit purple by the grow lights: seeing that twice in a row means you walked in.
+        var scene = new Rectangle(game.Left + game.Width * 15 / 100, game.Top + game.Height * 15 / 100, game.Width * 70 / 100, game.Height * 70 / 100);
+        using (var sc = Ocr.Grab(scene))
+        {
+            double share = FarmLogic.PurpleShare(sc);
+            _purpleHits = share >= FarmLogic.PurpleThreshold ? _purpleHits + 1 : 0;
+            if (_purpleHits >= 2) _farmUntil = DateTime.Now.AddSeconds(15);
+        }
+        // A grow table prompt in the middle of the screen also brings the panel up. It never restarts a timer:
+        // only Ctrl+Shift+F (or a grow table read) does that.
+        var band = new Rectangle(game.Left + game.Width / 4, game.Top + (int)(game.Height * 0.40), game.Width / 2, (int)(game.Height * 0.45));
+        using var shot = Ocr.Grab(band);
+        var lines = await _ocr.ReadAsync(shot, band.Location, 1.0);
+        var (seen, _) = ScreenReader.FarmPrompt(lines, _s.Settings.FarmPromptWords, _s.Settings.FarmReadyWords);
+        if (seen) _farmUntil = DateTime.Now.AddSeconds(12);
+    }
+
+    /// <summary>"I just harvested everything" (Ctrl+Shift+F, or the button in the control window): every planted slot starts over now.</summary>
+    public void RegisterHarvest()
+    {
+        var f = _s.Farm; var now = DateTime.Now;
+        if (!f.Tables.Any(t => t.Planted > 0))
+        {
+            Toast?.Invoke("No tables yet. Set them up in Ctrl+Shift+O → Weed farm, or open each grow table.");
+            return;
+        }
+        TimeSpan? next;
+        lock (_farmGate)
+        {
+            FarmTimer.HarvestAll(f, now);
+            next = FarmTimer.NextReady(f, now);
+        }
+        _dirty = true;
+        try { _s.Save(); } catch (Exception ex) { Log.Write("save after harvest: " + ex.Message); }
+        Log.Write("farm: harvested everything, timers restarted");
+        Toast?.Invoke("Harvest timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
+        SessionChanged?.Invoke();
+    }
+}

@@ -1,0 +1,543 @@
+[
+  {
+    "Id": "safe_seasons_hotel",
+    "Kind": "safe",
+    "Building": "Seasons Hotel",
+    "District": "Sunny Beach",
+    "Words": [
+      "hotel"
+    ],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon",
+    "Known": [
+      "No keyed room in this building"
+    ]
+  },
+  {
+    "Id": "safe_reef_hotel",
+    "Kind": "safe",
+    "Building": "Reef Hotel",
+    "District": "Sunny Beach",
+    "Words": [
+      "hotel"
+    ],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_strip_club",
+    "Kind": "safe",
+    "Building": "Strip Club",
+    "District": "",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon",
+    "Known": [
+      "Upstairs wall safe"
+    ]
+  },
+  {
+    "Id": "safe_conv_north_dt",
+    "Kind": "safe",
+    "Building": "Convenience Store",
+    "District": "Northern Downtown",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_pharmacy_sb",
+    "Kind": "safe",
+    "Building": "Pharmacy",
+    "District": "Sunny Beach",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_cafe_pier",
+    "Kind": "safe",
+    "Building": "Ocean Breeze Café",
+    "District": "Sunny Beach",
+    "Words": [
+      "cafe",
+      "pier"
+    ],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_nobles_mansion",
+    "Kind": "safe",
+    "Building": "Noble's Mansion (Aristocrat's)",
+    "District": "Loraine Hills",
+    "Words": [
+      "mansion",
+      "aristocrat",
+      "noble"
+    ],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_conv_central_dt",
+    "Kind": "safe",
+    "Building": "Convenience Store",
+    "District": "Central Downtown",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon",
+    "Known": [
+      "No keyed room in this building"
+    ]
+  },
+  {
+    "Id": "safe_conv_sb",
+    "Kind": "safe",
+    "Building": "Convenience Store",
+    "District": "Sunny Beach",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_pharmacy_dt",
+    "Kind": "safe",
+    "Building": "Pharmacy",
+    "District": "Downtown",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_cafe_dt",
+    "Kind": "safe",
+    "Building": "Rusty Burgers Café",
+    "District": "Downtown",
+    "Words": [
+      "cafe"
+    ],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_gas_station",
+    "Kind": "safe",
+    "Building": "Gas Station",
+    "District": "Downtown",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon",
+    "Known": [
+      "Ground-floor safe. The two hidden rooms hold 3 more safes that need Mini Drills"
+    ]
+  },
+  {
+    "Id": "safe_electronics_sb",
+    "Kind": "safe",
+    "Building": "Electronics Store",
+    "District": "Sunny Beach",
+    "Words": [],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "safe_cottage_4",
+    "Kind": "safe",
+    "Building": "Cottage No. 4",
+    "District": "Loraine Hills",
+    "Words": [
+      "cottage",
+      "4"
+    ],
+    "KeyType": "safe key",
+    "Rarity": "Uncommon"
+  },
+  {
+    "Id": "room_gunshop_sb",
+    "Kind": "room",
+    "Building": "Gun Shop (West)",
+    "District": "Sunny Beach",
+    "Words": [
+      "gun",
+      "shop"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "Loot": [
+      "weapons",
+      "attachments",
+      "heavy crates"
+    ],
+    "Unconfirmed": [
+      "loot"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_equipment_sb",
+    "Kind": "room",
+    "Building": "Equipment Store (West)",
+    "District": "Sunny Beach",
+    "Words": [
+      "equipment"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "Loot": [
+      "armor",
+      "gadgets"
+    ],
+    "Unconfirmed": [
+      "loot"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_gunshop_dt",
+    "Kind": "room",
+    "Building": "Gun Shop (East)",
+    "District": "Downtown",
+    "Words": [
+      "gun",
+      "shop"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_equipment_dt",
+    "Kind": "room",
+    "Building": "Equipment Store (East)",
+    "District": "Downtown",
+    "Words": [
+      "equipment"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_gas_left",
+    "Kind": "room",
+    "Building": "Gas Station, left hidden room",
+    "District": "Downtown",
+    "Words": [
+      "left",
+      "hidden"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 1,
+    "MiniDrills": 1,
+    "UsbTools": 1,
+    "Loot": [
+      "3 cupboards",
+      "drug stash (about 25 bricks)",
+      "vest",
+      "weapon spot"
+    ],
+    "Watch": [
+      "Security panel: 5 s hack cuts the alarm"
+    ],
+    "Known": [
+      "Building: 4 safes, 3 Mini Drills in all"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_gas_right",
+    "Kind": "room",
+    "Building": "Gas Station, right hidden room",
+    "District": "Downtown",
+    "Words": [
+      "right",
+      "hidden"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Legendary",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "Loot": [
+      "tool cabinet",
+      "cash stack ($40k-80k)",
+      "8 car-part crates"
+    ],
+    "Watch": [
+      "Security panel: 5 s hack cuts the alarm"
+    ],
+    "Known": [
+      "Building: 4 safes, 3 Mini Drills in all"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_cottage_5",
+    "Kind": "room",
+    "Building": "Cottage No. 5",
+    "District": "Loraine Hills",
+    "Words": [
+      "cottage",
+      "5"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 1,
+    "MiniDrills": 1,
+    "UsbTools": 2,
+    "Known": [
+      "Ground floor, south Loraine Hills"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_pharmacy_dt",
+    "Kind": "room",
+    "Building": "Pharmacy",
+    "District": "Downtown",
+    "Words": [],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 1,
+    "MiniDrills": 1,
+    "UsbTools": 1,
+    "Loot": [
+      "medical supplies"
+    ],
+    "Unconfirmed": [
+      "loot"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_pharmacy_sb",
+    "Kind": "room",
+    "Building": "Pharmacy",
+    "District": "Sunny Beach",
+    "Words": [],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 1,
+    "MiniDrills": 1,
+    "UsbTools": 1,
+    "Loot": [
+      "medical supplies"
+    ],
+    "Unconfirmed": [
+      "loot"
+    ],
+    "Known": [
+      "Restricted medical storage"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_conv_north_dt",
+    "Kind": "room",
+    "Building": "Convenience Store",
+    "District": "Northern Downtown",
+    "Words": [],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 1,
+    "MiniDrills": 1,
+    "UsbTools": 1,
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_conv_sb",
+    "Kind": "room",
+    "Building": "Convenience Store",
+    "District": "Sunny Beach",
+    "Words": [],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 1,
+    "MiniDrills": 1,
+    "UsbTools": 1,
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_reef_hotel",
+    "Kind": "room",
+    "Building": "Reef Hotel",
+    "District": "Sunny Beach",
+    "Words": [
+      "hotel"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Epic",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_strip_vip",
+    "Kind": "room",
+    "Building": "Strip Club, VIP room",
+    "District": "",
+    "Words": [
+      "vip"
+    ],
+    "KeyType": "room key",
+    "Rarity": "Legendary",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 2,
+    "Loot": [
+      "cash stacks"
+    ],
+    "Unconfirmed": [
+      "loot"
+    ],
+    "Watch": [
+      "3 cameras",
+      "Electrical panel: cuts cameras and alarm",
+      "Security panel: 5 s hack cuts the alarm"
+    ],
+    "Disputed": "One guide says Epic, most say Legendary",
+    "NoDecoder": true
+  },
+  {
+    "Id": "warehouse_grand_hotel",
+    "Kind": "warehouse",
+    "Building": "Grand Hotel, secret warehouse",
+    "District": "Sunny Beach",
+    "Words": [
+      "secret"
+    ],
+    "KeyType": "keycard",
+    "Rarity": "Legendary",
+    "Known": [],
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 2,
+    "Loot": [
+      "2 cupboards",
+      "cash stack"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_police",
+    "Kind": "room",
+    "Building": "Police Station",
+    "District": "Palmside",
+    "Words": [],
+    "KeyType": "keycard",
+    "Rarity": "Legendary",
+    "Known": [
+      "Opens the locked room only, not the armory (that takes the ID Card)"
+    ],
+    "MiniDrills": 3,
+    "Unconfirmed": [
+      "drills"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "room_cottage_3",
+    "Kind": "room",
+    "Building": "Cottage No. 3",
+    "District": "Loraine Hills",
+    "Words": [
+      "cottage",
+      "3",
+      "basement"
+    ],
+    "KeyType": "keycard",
+    "Rarity": "Legendary",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 1,
+    "Loot": [
+      "3 cupboards",
+      "6 drug crates",
+      "cash stack"
+    ],
+    "Known": [
+      "Basement, north-east Loraine Hills"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "vault_art_gallery",
+    "Kind": "vault",
+    "Building": "Art Gallery",
+    "District": "Palmside",
+    "Words": [
+      "gallery"
+    ],
+    "KeyType": "keycard",
+    "Rarity": "Legendary",
+    "Safes": 2,
+    "MiniDrills": 2,
+    "UsbTools": 2,
+    "Loot": [
+      "5 statue tables",
+      "3 drug crates"
+    ],
+    "Watch": [
+      "4 cameras on the way in",
+      "No electrical panel to cut them"
+    ],
+    "NoDecoder": true
+  },
+  {
+    "Id": "armory_police",
+    "Kind": "armory",
+    "Building": "Police Station armory",
+    "District": "",
+    "Words": [
+      "police"
+    ],
+    "KeyType": "id card",
+    "Requires": "ID Card: barter 20 Evidence for it",
+    "Known": [
+      "Breaching it unlocks the gold Midas paint for the KL-545"
+    ],
+    "Rarity": "Exotic",
+    "UsbTools": 2,
+    "KeyCost": "20 Evidence",
+    "NoDecoder": true
+  },
+  {
+    "Id": "vault_bank_gold",
+    "Kind": "vault",
+    "Building": "Looty Bay Bank, gold vault",
+    "District": "",
+    "Words": [
+      "bank",
+      "gold"
+    ],
+    "KeyType": "id card",
+    "Requires": "ID Card: trade a filled Deposit Box Keys at the Suspicious Door in Lenny's Motel",
+    "Known": [
+      "Not a Mini Drill: barter the bank Drill for 2 full USB Hacking Tools, 1 full Epic Action Camera and $50,000"
+    ],
+    "Rarity": "Exotic",
+    "Bring": [
+      "Drill (bank)"
+    ],
+    "KeyCost": "Deposit Box Keys",
+    "Watch": [
+      "Drilling the vault alerts the whole city"
+    ],
+    "NoDecoder": true
+  }
+]

@@ -1,0 +1,186 @@
+# Collection sets: set lists from metaforge.app/rob-run/collections (checked 2026-12-17).
+# The overlay adds or refreshes these by name on start; your own sets and active ticks stay.
+
+[Unique · Nightfall Collectible Knife + SkyDragon Lighter] 500000
+Nightfall Collectible Knife
+SkyDragon Lighter
+DUCHEE Perfume
+
+[Unique · High-precision Stove + Joker's Choice Deck] 500000
+High-precision Stove
+Joker's Choice Deck
+Refined Gunpowder Kit
+
+[Unique · MASK Comic Book + PENARAI Necklace] 500000
+MASK Comic Book
+PENARAI Necklace
+Royal Motors Emblem
+
+[Unique · Premium Car Compressor + Tuver Phone] 500000
+Premium Car Compressor
+Tuver Phone
+Modern Tactical Binoculars
+
+[Unique · CollectiToy x TA + Premium Dashcam] 500000
+CollectiToy x TA
+Premium Dashcam
+Eason McKinley Card
+
+[Unique · Krystal Authority Bottle + POLEX Watch] 500000
+Krystal Authority Bottle
+POLEX Watch
+Playgirl Condoms
+
+[Unique · Beat Head Headphones + Tactical Carabiner] 500000
+Beat Head Headphones
+Tactical Carabiner
+Drone Controller
+
+[Unique · PD STATION Laptop + Pit Bull Bobblehead] 500000
+PD STATION Laptop
+Pit Bull Bobblehead
+PRIDE Ring
+
+[Unique · Dental Loupes + Synthetic Gun Grease] 500000
+Dental Loupes
+Synthetic Gun Grease
+Collectible Multitool
+
+[Unique · OPALINE Magazine + AMINA Earrings] 500000
+OPALINE Magazine
+AMINA Earrings
+Cosmetic Ampule
+
+[Rare · Deity Statue + Car Perfume] 150000
+Deity Statue
+Car Perfume
+Racer Keychain
+
+[Rare · Professional Gun Cleaning Kit + Professional Gun Grease] 150000
+Professional Gun Cleaning Kit
+Professional Gun Grease
+Ballistic Chronograph
+
+[Rare · DIGITAL SOUL Comic Book + LACROCAS Perfume] 150000
+DIGITAL SOUL Comic Book
+LACROCAS Perfume
+Zipit Condoms
+
+[Rare · Deity Statue + Vial With Liquid] 150000
+Deity Statue
+Vial With Liquid
+Glucometer
+
+[Rare · Cyber Collectible Knife + Standard Gunpowder Kit] 150000
+Cyber Collectible Knife
+Standard Gunpowder Kit
+Reinforced Carabiner
+
+[Rare · CollectiToy #3 Figure + Old Huba Cigars] 150000
+CollectiToy #3 Figure
+Old Huba Cigars
+Mystic Card Chronicles Deck
+
+[Rare · Steering Wheel + Dashcam] 150000
+Steering Wheel
+Dashcam
+HUBRID Laptop
+
+[Rare · Eclipse Bottle + PENARAI Watch] 150000
+Eclipse Bottle
+PENARAI Watch
+REFIER Necklace
+
+[Rare · ZTX Console + DS MAX Headphones] 150000
+ZTX Console
+DS MAX Headphones
+MAFFI Ring
+
+[Rare · Old Pocket Bottle + Premium Multitool] 150000
+Old Pocket Bottle x4
+Premium Multitool
+RedOlive Lighter x2
+
+[Basic · Vial With Supplements + Vial With Vaccine] 50000
+Vial With Supplements
+Vial With Vaccine
+Ophthalmoscope
+Medications x10
+
+[Basic · Thermometer + Vial With Illegal Drug] 50000
+Thermometer
+Vial With Illegal Drug
+Burex Condoms
+Medications x10
+
+[Basic · AIR-P Laptop + G-FLOW Smartphone] 50000
+AIR-P Laptop
+G-FLOW Smartphone
+AIRHEADS Headphones
+Electronics x10
+
+[Basic · Spark Plugs + Car Headlight] 50000
+Spark Plugs
+Car Headlight
+DW-04
+Car Parts x10
+
+[Basic · Cheap Car Stereo + Affordable Dashcam] 50000
+Cheap Car Stereo
+Affordable Dashcam
+Hanging Dice
+Car Parts x10
+
+[Basic · Black Pirate Bottle + Severka Bottle] 50000
+Black Pirate Bottle
+Severka Bottle
+Happy Forester Bottle
+Alcohol x10
+
+[Basic · Fine Wine Bottle + Diamond Breeze Bottle] 50000
+Fine Wine Bottle
+Diamond Breeze Bottle
+Omega Bottle
+Alcohol x10
+
+[Basic · Camping Stove + Snap-Snap Lighter] 50000
+Camping Stove
+Snap-Snap Lighter
+Steel Carabiner
+Carabiner Set x10
+
+[Basic · Key-Ten-Do Console + MS MIC Headphones] 50000
+Key-Ten-Do Console
+MS MIC Headphones
+D-MAX Smartphone
+Electronics x10
+
+[Basic · Gun Cleaning Kit + Gun Grease] 50000
+Gun Cleaning Kit
+Gun Grease
+Basic Gunpowder Kit
+Weapon Parts x10
+
+[Basic · Gyroscope + Modern Compass] 50000
+Gyroscope
+Modern Compass
+Imperial Collectible Knife
+Weapon Parts x10
+
+[Basic · Field Ration + Laser Rangefinder] 50000
+Field Ration
+Laser Rangefinder
+Binoculars
+Carabiner Set x10
+
+[Basic · SUGI Earrings + PEGIUET Watch] 50000
+SUGI Earrings
+PEGIUET Watch
+CHIPARDI Necklace
+Costume Jewelry x10
+
+[Basic · MAFFI Earrings + ALON GIA Ring] 50000
+MAFFI Earrings
+ALON GIA Ring
+ALON GIA Necklace
+Costume Jewelry x10
