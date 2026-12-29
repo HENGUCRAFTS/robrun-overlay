@@ -715,23 +715,16 @@ public sealed class ControlWindow : Window
         advCheck.Unchecked += (_, _) => { st.AdvancedMode = false; Saved(); ApplyAdvanced(); RefreshSession(); };
         p.Children.Add(Kit.Group(Kit.Row("Advanced mode", "Shows every detail: grow times, bag prices, boost percents, per-table timers, manual money entries and more.", advCheck)));
 
-        // Advanced: the words that open the farm panel, and where things live.
-        var words = Kit.Box(420, string.Join(", ", st.FarmPromptWords));
-        var ready = Kit.Box(420, string.Join(", ", st.FarmReadyWords));
-        words.LostKeyboardFocus += (_, _) => { st.FarmPromptWords = Split(words.Text); Saved(); };
-        ready.LostKeyboardFocus += (_, _) => { st.FarmReadyWords = Split(ready.Text); Saved(); };
+        // Advanced: where things live.
         var adv = new StackPanel();
         adv.Children.Add(Kit.Section("Advanced"));
         adv.Children.Add(Kit.Group(
-            Kit.Row("Grow table words", "The farm panel opens when one of these shows mid-screen.", words),
-            Kit.Row("Ready words", "Words that mean a plant is ready.", ready),
             Kit.Row("Data folder", _s.Dir, Kit.Button("Open", () => OpenUrl(_s.Dir))),
             Kit.Row("Screen reading", $"Windows OCR ({_ocr.LanguageTag}). Never opens or reads the game process.", new TextBlock())));
         p.Children.Add(Adv(adv));
         return Scroll(p);
     }
 
-    private static List<string> Split(string s) => s.Split(',').Select(x => x.Trim().ToUpperInvariant()).Where(x => x.Length > 0).ToList();
 
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e) { e.Cancel = true; Hide(); }
 }

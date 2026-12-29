@@ -35,7 +35,7 @@ public static class FarmLogic
         return n == 0 ? 0 : (double)p / n;
     }
 
-    public const double PurpleThreshold = 0.18;
+    public const double PurpleThreshold = 0.14;   // farm room 0.28, close to a table 0.19, other places up to 0.08
 
     // ---------------------------------------------------------------- grow table screen
 

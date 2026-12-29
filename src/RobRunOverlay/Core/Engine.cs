@@ -61,7 +61,7 @@ public sealed class Engine
     private Session? _cashSession;
     private DateTime _atmAt = DateTime.MinValue, _fenceAt = DateTime.MinValue;
     private bool _cashOnScreen;
-    private int _purpleHits;
+    private int _farmHits;
     private FarmTable? _lastTable; private DateTime _growAt = DateTime.MinValue; private string _growKey = "";
     private List<BoostTile> _boosts = new(); private DateTime _boostAt = DateTime.MinValue;
     private string _growPending = "", _boostPending = "", _boostDone = "";
@@ -629,21 +629,23 @@ public sealed class Engine
 
     private async Task ScanFarm(Rectangle game)
     {
-        // The farm room is lit purple by the grow lights: seeing that twice in a row means you walked in.
+        _farmHits = await SeesOwnFarm(game) ? _farmHits + 1 : 0;
+        if (_farmHits >= 2) _farmUntil = DateTime.Now.AddSeconds(15);
+    }
+
+    /// <summary>
+    /// Your own farm room: lit purple by the grow lights, and the game shows SHIPMENTS at the bottom, which it only does
+    /// in your own base. Plants found while looting have one or the other at most. The text is only read when the light
+    /// is right, so walking around the city costs next to nothing.
+    /// </summary>
+    internal async Task<bool> SeesOwnFarm(Rectangle game)
+    {
         var scene = new Rectangle(game.Left + game.Width * 15 / 100, game.Top + game.Height * 15 / 100, game.Width * 70 / 100, game.Height * 70 / 100);
-        using (var sc = Ocr.Grab(scene))
-        {
-            double share = FarmLogic.PurpleShare(sc);
-            _purpleHits = share >= FarmLogic.PurpleThreshold ? _purpleHits + 1 : 0;
-            if (_purpleHits >= 2) _farmUntil = DateTime.Now.AddSeconds(15);
-        }
-        // A grow table prompt in the middle of the screen also brings the panel up. It never restarts a timer:
-        // only Ctrl+Shift+F (or a grow table read) does that.
-        var band = new Rectangle(game.Left + game.Width / 4, game.Top + (int)(game.Height * 0.40), game.Width / 2, (int)(game.Height * 0.45));
-        using var shot = Ocr.Grab(band);
-        var lines = await _ocr.ReadAsync(shot, band.Location, 1.0);
-        var (seen, _) = ScreenReader.FarmPrompt(lines, _s.Settings.FarmPromptWords, _s.Settings.FarmReadyWords);
-        if (seen) _farmUntil = DateTime.Now.AddSeconds(12);
+        using (var sc = GrabScreen(scene))
+            if (FarmLogic.PurpleShare(sc) < FarmLogic.PurpleThreshold) return false;
+        var strip = new Rectangle(game.Left + game.Width * 40 / 100, game.Top + game.Height * 89 / 100, game.Width * 20 / 100, game.Height * 8 / 100);
+        using var shot = GrabScreen(strip);
+        return ScreenReader.AtHome(await _ocr.ReadAsync(shot, strip.Location, 2.0));
     }
 
     /// <summary>"I just harvested everything" (Ctrl+Shift+F, or the button in the control window): every planted slot starts over now.</summary>

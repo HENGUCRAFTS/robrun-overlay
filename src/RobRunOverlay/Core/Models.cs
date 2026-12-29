@@ -25,8 +25,6 @@ public sealed class Settings
     /// <summary>Shows the detailed controls (grow minutes, bag prices, boost percents, per-table timings, screen words).</summary>
     public bool AdvancedMode { get; set; }
     public double CardScale { get; set; } = 1.0;
-    public List<string> FarmPromptWords { get; set; } = new() { "SEEDLING", "PLANTATION", "GROW", "HARVEST", "BUSH", "COLLECT HARVEST" };
-    public List<string> FarmReadyWords { get; set; } = new() { "HARVEST", "COLLECT", "READY" };
     public string ProcessName { get; set; } = "ROB RUN";
 }
 

@@ -92,6 +92,24 @@ internal static class HoverTests
         Console.WriteLine($"timing: first look {first:0} ms, same again {again:0} ms, other key {sw:0} ms, watching {watch:0.0} ms, idle {idle:0.0} ms");
         check("live: idle look is cheap", idle < 12, $"{idle:0.0} ms");
 
+        // The farm panel opens in your own farm only: not by other plants, not in the rest of the base.
+        bool Farm(Bitmap b) { frame = b; return e.SeesOwnFarm(new Rectangle(0, 0, b.Width, b.Height)).GetAwaiter().GetResult(); }
+        foreach (var (f, mine) in new[] { ("farm", true), ("growtable", true), ("modify", true), ("stairs", false), ("desk", false), ("key_pharmacy_sb", false), ("key_downtown", false), ("shot3", false) })
+        {
+            using var b = Load(td, f);
+            check($"farm panel: {(mine ? "opens" : "stays closed")} on {f}", Farm(b) == mine, "");
+        }
+        foreach (int h in new[] { 1080, 1440 })
+        {
+            using var b = Load(td, "farm"); using var big = new Bitmap(b, new Size(h * 16 / 9, h));
+            check($"farm panel: opens at {h}p", Farm(big), "");
+        }
+        using (var loot = Load(td, "farm"))
+        {
+            using (var g = Graphics.FromImage(loot)) g.FillRectangle(Brushes.Black, 900, 1015, 220, 60);
+            check("farm panel: purple room outside your base stays closed", !Farm(loot), "");
+        }
+
         // Reads that overlap: a whole-window read runs beside the item box read in the game.
         string clash = "";
         try

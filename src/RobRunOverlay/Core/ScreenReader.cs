@@ -360,12 +360,7 @@ public static class ScreenReader
         return hit.Header;
     }
 
-    /// <summary>Farm prompt check for the interaction band in the middle of the screen.</summary>
-    public static (bool Seen, bool Ready) FarmPrompt(List<OcrLine> lines, IEnumerable<string> promptWords, IEnumerable<string> readyWords)
-    {
-        string all = string.Join(" | ", lines.Select(l => l.Upper));
-        bool seen = promptWords.Any(w => all.Contains(w, StringComparison.OrdinalIgnoreCase));
-        bool ready = seen && readyWords.Any(w => all.Contains(w, StringComparison.OrdinalIgnoreCase));
-        return (seen, ready);
-    }
+    /// <summary>The SHIPMENTS sign at the bottom of the screen: only there in your own base. The slanted font misreads a letter or two.</summary>
+    public static bool AtHome(List<OcrLine> lines) =>
+        lines.SelectMany(l => l.Upper.Split(' ')).Any(w => w.Length >= 7 && Store.Levenshtein("SHIPMENTS", w) <= 3);
 }
