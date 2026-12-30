@@ -42,7 +42,6 @@ public static class Program
         var updater = new Updater();
         string dataDir = AppInfo.DataDir(updater.Installed);
         Directory.CreateDirectory(dataDir);
-        bool firstRun = !File.Exists(Path.Combine(dataDir, "settings.json"));
         Log.Init(dataDir);
         Log.Write($"start v{AppInfo.Version}{(updater.Installed ? "" : " (not installed)")}");
 
@@ -68,13 +67,15 @@ public static class Program
         var engine = new Engine(store, ocr);
         var overlay = new OverlayWindow(store);
         ControlWindow? control = null;
+        void Quit() { ControlWindow.Quitting = true; app.Shutdown(); }
+        app.SessionEnding += (_, _) => ControlWindow.Quitting = true;   // Windows is shutting off
         // Only on the user's click: save, quit, let the updater swap the files, start again on the same session.
-        void RestartAndUpdate() { store.Save(); if (updater.InstallAfterExit(true, "--resume", "--open")) app.Shutdown(); }
+        void RestartAndUpdate() { store.Save(); if (updater.InstallAfterExit(true, "--resume", "--open")) Quit(); }
         void OpenControl(int tab = 0)
         {
-            control ??= new ControlWindow(store, engine, ocr, () => { overlay.ApplyCaptureSetting(); overlay.RefreshPanels(); }, updater, RestartAndUpdate);
+            control ??= new ControlWindow(store, engine, ocr, () => { overlay.ApplyCaptureSetting(); overlay.RefreshPanels(); }, updater, RestartAndUpdate, Quit);
             control.ShowTab(tab);
-            control.Show(); control.WindowState = WindowState.Normal; control.Activate();
+            control.Bring();
         }
 
         var d = overlay.Dispatcher;
@@ -105,14 +106,14 @@ public static class Program
         }));
         menu.Items.Add("Open data folder", null, (_, _) => System.Diagnostics.Process.Start("explorer.exe", dataDir));
         menu.Items.Add(new WinForms.ToolStripSeparator());
-        menu.Items.Add("Quit", null, (_, _) => d.BeginInvoke(() => app.Shutdown()));
+        menu.Items.Add("Quit", null, (_, _) => d.BeginInvoke(Quit));
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => d.BeginInvoke(() => OpenControl());
 
         overlay.Show();
         var cts = new CancellationTokenSource();
         engine.Run(cts.Token);
-        if (args.Contains("--open") || firstRun) OpenControl();
+        OpenControl();
         string? told = null;
         updater.Changed += () => d.BeginInvoke(() =>
         {
@@ -121,9 +122,7 @@ public static class Program
             overlay.Toast($"Version {told} is ready. It installs next time you start the overlay");
         });
         _ = updater.RunAsync(() => store.Settings.AutoUpdate, cts.Token);
-        tray.ShowBalloonTip(2500, "ROB RUN Overlay", archived
-            ? "Running, new session started. Crashed? Right-click the tray icon → Resume last session."
-            : "Running. Ctrl+Shift+O opens the control window.", WinForms.ToolTipIcon.None);
+        if (archived) tray.ShowBalloonTip(2500, "ROB RUN Overlay", "New session started. Crashed? Right-click the tray icon → Resume last session.", WinForms.ToolTipIcon.None);
 
         app.Exit += (_, _) => { cts.Cancel(); store.Save(); tray.Visible = false; Log.Write("exit"); };
         app.Run();
@@ -488,6 +487,10 @@ public static class Program
         Check("farm speed", Math.Abs(table.SpeedBonus - 0.50) < 1e-9 && Math.Abs((Cards.CycleMinutes(farm, table) ?? 0) - 66.67) < 0.1);
         try { Directory.Delete(dir, true); } catch { }
         Tests.FarmTests.Run(s, Check);
+        Check("patch notes: this version has some, newest first, short",
+            PatchNotes.All[0].Version == AppInfo.Version
+            && PatchNotes.All.Zip(PatchNotes.All.Skip(1)).All(p => Version.Parse(p.First.Version) > Version.Parse(p.Second.Version))
+            && PatchNotes.All.All(n => n.Lines.Length is > 0 and <= 4 && n.Lines.All(l => l.Length <= 80 && !l.Contains('\u2014'))), PatchNotes.All[0].Version + " / " + AppInfo.Version);
         Tests.KeyTests.Run(s, Check);
         Tests.HoverTests.Run(s, Check);
         using (var ic = AppIcon()) Check("app icon loads for the tray", ic.Width >= 16, $"{ic.Width}x{ic.Height}");

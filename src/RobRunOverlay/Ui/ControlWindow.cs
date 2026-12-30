@@ -28,6 +28,8 @@ public sealed class ControlWindow : Window
     private readonly Action _refreshOverlay;
     private readonly Updater? _updater;
     private readonly Action? _restartAndUpdate;
+    private readonly Action? _exit;
+    private readonly Border _ask;   // "Exit or minimize?", on top of the page
     private readonly List<Action> _updateViews = new();   // parts of the window that show the update state
     private readonly ContentControl _page = new();
     private readonly Border[] _nav = new Border[PageNames.Length];
@@ -39,8 +41,9 @@ public sealed class ControlWindow : Window
 
     private bool Advanced => _s.Settings.AdvancedMode;
 
-    public ControlWindow(Store s, Engine engine, Ocr ocr, Action refreshOverlay, Updater? updater = null, Action? restartAndUpdate = null)
+    public ControlWindow(Store s, Engine engine, Ocr ocr, Action refreshOverlay, Updater? updater = null, Action? restartAndUpdate = null, Action? exit = null)
     {
+        _exit = exit;
         _updater = updater; _restartAndUpdate = restartAndUpdate;
         _s = s; _engine = engine; _ocr = ocr; _refreshOverlay = refreshOverlay;
         Title = "ROB RUN Overlay";
@@ -56,6 +59,9 @@ public sealed class ControlWindow : Window
         root.ColumnDefinitions.Add(new ColumnDefinition());
         root.Children.Add(Sidebar());
         Grid.SetColumn(_page, 1); root.Children.Add(_page);
+        _ask = AskCard();
+        Grid.SetColumnSpan(_ask, 2); root.Children.Add(_ask);
+        PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && _ask.Visibility == Visibility.Visible) { _ask.Visibility = Visibility.Collapsed; e.Handled = true; } };
         Content = root;
         ShowTab(0);
         if (updater != null) updater.Changed += () => Dispatcher.BeginInvoke(() => { foreach (var v in _updateViews) v(); });
@@ -180,6 +186,9 @@ public sealed class ControlWindow : Window
             p.Children.Add(Kit.Card(Kit.Row("Add English for better reading", $"Windows is reading the game as \"{_ocr.LanguageTag}\". Add English (United States) as a language, then restart the overlay.", fix), margin: new Thickness(0, 14, 0, 0)));
         }
 
+        p.Children.Add(Kit.Section("Patch notes"));
+        p.Children.Add(NotesCard());
+
         p.Children.Add(Kit.Section("Shortcuts"));
         var keys = new StackPanel();
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+O", "Open this window"));
@@ -197,6 +206,60 @@ public sealed class ControlWindow : Window
         next.Children.Add(Kit.Button("Choose what shows", () => ShowTab(6)));
         p.Children.Add(next);
         return Scroll(p);
+    }
+
+    /// <summary>One version at a time. The left arrow goes back to older versions, the right one to newer.</summary>
+    private static UIElement NotesCard()
+    {
+        var notes = PatchNotes.All;
+        int at = 0;
+        var title = new TextBlock { FontSize = 15.5, FontFamily = Theme.Display, Foreground = Theme.Text };
+        var date = new TextBlock { FontSize = 12.5, Foreground = Theme.Dim, Margin = new Thickness(0, 1, 0, 0) };
+        // Every version is laid out and only one is shown, so the card and its arrows never move.
+        var pages = new Grid { Margin = new Thickness(0, 12, 0, 0) };
+        foreach (var n in notes)
+        {
+            var list = new StackPanel();
+            foreach (var line in n.Lines)
+            {
+                var row = new DockPanel { Margin = new Thickness(0, 3, 0, 3) };
+                var dot = Kit.Dot(Color.FromRgb(0xD4, 0xF5, 0x3C), 6);
+                dot.Margin = new Thickness(1, 7, 11, 0); dot.VerticalAlignment = VerticalAlignment.Top;
+                row.Children.Add(dot);
+                row.Children.Add(new TextBlock { Text = line, FontSize = 13.5, Foreground = Theme.Text, TextWrapping = TextWrapping.Wrap });
+                list.Children.Add(row);
+            }
+            pages.Children.Add(list);
+        }
+        Border older = null!, newer = null!;
+        void Go(int to)
+        {
+            at = Math.Clamp(to, 0, notes.Count - 1);
+            title.Text = "Version " + notes[at].Version;
+            date.Text = notes[at].Date.ToString("d MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture) + (at == 0 ? " · newest" : "");
+            for (int i = 0; i < pages.Children.Count; i++) pages.Children[i].Visibility = i == at ? Visibility.Visible : Visibility.Hidden;
+            older.IsEnabled = at < notes.Count - 1; newer.IsEnabled = at > 0;
+        }
+        Border Arrow(string glyph, string tip, Action go)
+        {
+            var b = Kit.Button(glyph, go, tip: tip);
+            var t = (TextBlock)b.Child;
+            t.FontFamily = new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets"); t.FontSize = 12; t.VerticalAlignment = VerticalAlignment.Center;
+            b.Width = b.Height = 34; b.Padding = new Thickness(0); b.Margin = new Thickness(6, 0, 0, 0);
+            return b;
+        }
+        older = Arrow("\uE76B", "Older version", () => Go(at + 1));
+        newer = Arrow("\uE76C", "Newer version", () => Go(at - 1));
+
+        var head = new DockPanel();
+        var arrows = Kit.Line(older, newer);
+        arrows.VerticalAlignment = VerticalAlignment.Center;
+        DockPanel.SetDock(arrows, Dock.Right); head.Children.Add(arrows);
+        var names = new StackPanel(); names.Children.Add(title); names.Children.Add(date);
+        head.Children.Add(names);
+        var all = new StackPanel(); all.Children.Add(head); all.Children.Add(pages);
+        Go(0);
+        return Kit.Card(all);
     }
 
     // ------------------------------------------------------------ session
@@ -726,5 +789,45 @@ public sealed class ControlWindow : Window
     }
 
 
-    protected override void OnClosing(System.ComponentModel.CancelEventArgs e) { e.Cancel = true; Hide(); }
+    // ------------------------------------------------------------ the X
+
+    /// <summary>Set once the program really is going down (tray Quit, an update, Windows shutting off): then nothing is asked.</summary>
+    public static bool Quitting { get; set; }
+
+    private Border AskCard()
+    {
+        var p = new StackPanel();
+        p.Children.Add(new TextBlock { Text = "Exit or minimize?", FontSize = 20, FontFamily = Theme.Display, Foreground = Theme.Text });
+        p.Children.Add(new TextBlock
+        {
+            Text = "Minimize keeps the overlay running in your game. Exit turns it off.",
+            FontSize = 13.5, Foreground = Theme.Dim, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 4, 0, 18),
+        });
+        var buttons = new WrapPanel();
+        buttons.Children.Add(Kit.Button("Minimize to taskbar", () => { HideAsk(); WindowState = WindowState.Minimized; }, primary: true));
+        buttons.Children.Add(Kit.Button("Exit", () => { HideAsk(); _exit?.Invoke(); }));
+        buttons.Children.Add(Kit.Button("Cancel", HideAsk));
+        p.Children.Add(buttons);
+        var card = Kit.Card(p, new Thickness(26, 22, 18, 24), new Thickness(0));
+        card.Width = 400; card.HorizontalAlignment = HorizontalAlignment.Center; card.VerticalAlignment = VerticalAlignment.Center;
+        return new Border { Background = Theme.Frozen(Color.FromArgb(0xB4, 0, 0, 0)), Child = card, Visibility = Visibility.Collapsed };
+    }
+
+    private void HideAsk() => _ask.Visibility = Visibility.Collapsed;
+
+    /// <summary>Bring the window to the front, as big as it was before it was minimized.</summary>
+    public void Bring()
+    {
+        Show();
+        if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
+        Activate();
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (Quitting) return;
+        e.Cancel = true;
+        _ask.Visibility = Visibility.Visible;
+        Dispatcher.BeginInvoke(Bring);   // closed from the taskbar while minimized: the question has to be seen. Not allowed during the close itself
+    }
 }

@@ -54,7 +54,11 @@ internal static class UiRender
                 var root = (FrameworkElement)w.Content;
                 Save(root, (int)root.ActualWidth, (int)root.ActualHeight, Path.Combine(outDir, $"page{i}-{ControlWindow.PageNames[i].Replace(' ', '_')}.png"));
             }
-            w.Close();
+            w.ShowTab(0); w.Close();   // the X: asks, does not close
+            w.UpdateLayout();
+            var asked = (FrameworkElement)w.Content;
+            Save(asked, (int)asked.ActualWidth, (int)asked.ActualHeight, Path.Combine(outDir, "ask.png"));
+            ControlWindow.Quitting = true; w.Close();
             return 0;
         }
         catch (Exception ex) { Console.WriteLine(ex.ToString()); return 1; }
