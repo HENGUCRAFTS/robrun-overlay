@@ -8,21 +8,19 @@ public readonly record struct HudSpots(Rect Session, Rect Timer, Rect Farm, Rect
 
 /// <summary>
 /// Placement of the session bar, harvest countdown, farm panel and collection list, as plain maths.
-/// The bar sits in the top right corner, the panels against the left side of the screen between the game's minimap and its chat.
+/// The bar sits in the top right corner with the list under it, the farm panel against the left side under the game's minimap.
 /// </summary>
 public static class HudLayout
 {
     // The game's own HUD on the left side, measured on screenshots, in 1080p pixels. It scales with the screen height.
     /// <summary>Just under the minimap.</summary>
     public const double PanelTop = 228;
-    /// <summary>Top of a full chat box.</summary>
-    public const double ChatTop = 650;
     /// <summary>Top of the team list (health bars and voice). Never covered.</summary>
     public const double TeamTop = 850;
-    /// <summary>Between the farm panel and the list.</summary>
+    /// <summary>Between the session bar and the list.</summary>
     public const double Gap = 6;
-    /// <summary>The list shrinks this far to stay off the chat; past that it covers old chat lines rather than get unreadable.</summary>
-    public const double MinListScale = 0.95;
+    /// <summary>The list ends above the game's own row of weapon slots.</summary>
+    public const double SlotsTop = 960;
 
     /// <summary>
     /// Left side of the hover card: beside the game's item box, on the side away from the mouse, so it never lands on the
@@ -52,7 +50,7 @@ public static class HudLayout
         var session1 = TopRight(session, screen.Width);
         var timer1 = TopRight(timer, session1.IsEmpty ? screen.Width : session1.Left);
 
-        double top = Snap(PanelTop * hud), team = TeamTop * hud, chat = ChatTop * hud;
+        double top = Snap(PanelTop * hud), team = TeamTop * hud;
         var farm1 = Rect.Empty;
         if (farm is { } f)
         {
@@ -63,13 +61,12 @@ public static class HudLayout
         var list1 = Rect.Empty; double scale = 1;
         if (list is { Height: > 0 } l)
         {
-            double y = farm1.IsEmpty ? top : farm1.Bottom + Up(Gap * ui);
-            scale = Math.Clamp((chat - y) / l.Height, MinListScale, 1);
-            // A very tall farm panel leaves little room: the list then uses what is left of the screen.
-            double floor = y + l.Height * scale <= team ? team : Math.Max(team, Math.Min(screen.Height, y + l.Height * 0.4));
-            if (y + l.Height * scale > floor) scale = Math.Max(0.05, (floor - y) / l.Height);
-            double h = Math.Min(Up(l.Height * scale), Math.Max(0, screen.Height - y));
-            list1 = new Rect(0, y, Up(l.Width * scale), h);
+            // Under whatever is in the corner, flush against the right edge.
+            double bar = Math.Max(session1.IsEmpty ? 0 : session1.Bottom, timer1.IsEmpty ? 0 : timer1.Bottom);
+            double y = bar > 0 ? bar + Up(Gap * ui) : 0;
+            scale = Math.Clamp((SlotsTop * hud - y) / l.Height, 0.05, 1);
+            double h = Up(l.Height * scale), w = Up(l.Width * scale);
+            list1 = new Rect(screen.Width - w, y, w, h);
         }
         return new HudSpots(session1, timer1, farm1, list1, scale);
     }

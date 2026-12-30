@@ -20,8 +20,9 @@ public sealed class Settings
     public bool ShowSessionPill { get; set; } = true;
     public bool ShowHarvestTimer { get; set; } = true;
     public bool AutoHoverCard { get; set; } = true;
-    /// <summary>The collection shopping list on the HUD (Ctrl+Shift+L), and which tiers it shows.</summary>
-    public bool ShowCollections { get; set; }
+    /// <summary>The collection shopping list on the HUD (Ctrl+Shift+L), and which tiers it shows. Off by default in 0.3.0 under its old name, which is not read any more.</summary>
+    [System.Text.Json.Serialization.JsonPropertyName("CollectionList")]
+    public bool ShowCollections { get; set; } = true;
     public bool ShowTierUnique { get; set; } = true;
     public bool ShowTierSpecial { get; set; } = true;
     public bool ShowTierUncommon { get; set; } = true;
@@ -183,6 +184,8 @@ public sealed class SetItem
     public int Qty { get; set; } = 1;
     /// <summary>How many the player has handed in or put aside for this set.</summary>
     public int Have { get; set; }
+    /// <summary>Where the item lies in the game's Collection Table (0 to 17, row by row), once the player pointed at it there. -1 = not known.</summary>
+    public int Cell { get; set; } = -1;
 
     // Methods, so they are not saved to collections.json.
     public int Need() => Math.Max(1, Qty);
@@ -204,6 +207,8 @@ public sealed class CollectionSet
     public long Payout { get; set; }
     public bool Active { get; set; }
     public List<SetItem> Items { get; set; } = new();
+    /// <summary>What this set looks like in the game's Collection Table, to know it again without pointing.</summary>
+    public TableLook? Look { get; set; }
     public string Display => $"{(Active ? "★ " : "")}{Name}";
 
     public int Have() => Items.Sum(i => Math.Clamp(i.Have, 0, i.Need()));
@@ -220,11 +225,13 @@ public sealed class CollectionSet
     public void KeepCounts(CollectionSet? old)
     {
         var left = old?.Items.ToList() ?? new();
+        Look ??= old?.Look;
         foreach (var it in Items)
         {
             var was = left.FirstOrDefault(o => string.Equals(o.Name.Trim(), it.Name.Trim(), StringComparison.OrdinalIgnoreCase));
             if (was != null) left.Remove(was);
             it.Count(was?.Have ?? it.Have);
+            if (was != null) it.Cell = was.Cell;
         }
     }
 }

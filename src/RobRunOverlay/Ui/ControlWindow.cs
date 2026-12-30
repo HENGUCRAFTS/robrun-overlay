@@ -564,7 +564,7 @@ public sealed class ControlWindow : Window
     private UIElement CollectionsPage()
     {
         var st = _s.Settings;
-        var p = Page("Collections", "Switch on the sets you're collecting and count what you have. The game list shows what's still missing.");
+        var p = Page("Collections", "Open your Collection Table in game and point at an item. The overlay finds the set and shows what's missing.");
         void Changed() { _s.NotifyChanged(); _refreshOverlay(); }
 
         // What the list in game shows.
@@ -572,7 +572,7 @@ public sealed class ControlWindow : Window
         var show = Sw(st.ShowCollections, v => st.ShowCollections = v);
         string Pays(string tier) => _s.Sets.FirstOrDefault(x => x.Tier == tier) is { Payout: > 0 } x ? $"Sets that pay {Fmt.Money(x.Payout)}." : "";
         p.Children.Add(Kit.Group(
-            Kit.Row("Show the list in game", NoBreak("What you still need, on the left side of the screen. Ctrl+Shift+L turns it on and off."), show),
+            Kit.Row("Show the list in game", NoBreak("What you still need, under the session bar. Ctrl+Shift+L turns it on and off."), show),
             Kit.Row("Unique", Pays("Unique"), Sw(st.ShowTierUnique, v => st.ShowTierUnique = v)),
             Kit.Row("Special", Pays("Special"), Sw(st.ShowTierSpecial, v => st.ShowTierSpecial = v)),
             Kit.Row("Uncommon", Pays("Uncommon"), Sw(st.ShowTierUncommon, v => st.ShowTierUncommon = v)),
@@ -836,7 +836,7 @@ public sealed class ControlWindow : Window
             Kit.Row("Hover cards", "Value, sets and room info when you hover an item or key.", Sw(st.AutoHoverCard, v => st.AutoHoverCard = v)),
             Kit.Row("Session pill", "Time, net and $/hr in the top right corner.", Sw(st.ShowSessionPill, v => st.ShowSessionPill = v)),
             Kit.Row("Harvest timer", "Countdown to your next weed harvest, next to the pill.", Sw(st.ShowHarvestTimer, v => st.ShowHarvestTimer = v)),
-            Kit.Row("Collection list", NoBreak("What you still need for your sets, on the left side. Ctrl+Shift+L."), list),
+            Kit.Row("Collection list", NoBreak("What you still need for your sets, under the session bar. Ctrl+Shift+L."), list),
             Kit.Row("Hide from recordings", "Keeps the overlay out of clips. Leave on: it helps the overlay read the screen.", Sw(st.HideFromCapture, v => st.HideFromCapture = v))));
 
         var scale = new Slider { Minimum = 0.8, Maximum = 1.5, Value = st.CardScale, Width = 180, TickFrequency = 0.05, IsSnapToTickEnabled = true };

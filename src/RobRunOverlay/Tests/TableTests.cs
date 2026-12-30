@@ -1,0 +1,199 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.IO;
+using System.Linq;
+using RobRunOverlay.Core;
+
+namespace RobRunOverlay.Tests;
+
+/// <summary>Reading the game's Collection Table, and following which set the player is on.</summary>
+internal static class TableTests
+{
+    /// <summary>An item in the drawn table: where, how wide, which picture, and its count (null = ticked).</summary>
+    private sealed record Put(int Cell, int Wide, int Art, string? Count);
+
+    public static void Run(Action<string, bool, string> check)
+    {
+        foreach (var (t, want) in new (string, (int, int)?)[] { ("0/1", (0, 1)), ("4/10", (4, 10)), ("O / 1", (0, 1)), ("0/I", (0, 1)), ("10/10", (10, 10)), ("3/1", null), ("15", null), ("011", null), ("", null) })
+            check($"table: count '{t}'", CollectionTable.ParseCount(t) == want, CollectionTable.ParseCount(t).ToString() ?? "");
+        OcrLine Words(string t) => new(t, new Rectangle(627, 515, 115, 13), 12);
+        check("table: known by its words", CollectionTable.Anchor(new[] { Words("Refresh Collection") }) != null && CollectionTable.Anchor(new[] { Words("Relresh Collecfion 09:41") }) != null, "");
+        check("table: other words are not it", CollectionTable.Anchor(new[] { Words("SPECIAL COLLECTION"), Words("Refresh"), Words("Collection Table") }) == null, "");
+
+        Reading(check);
+        Naming(check);
+        Following(check);
+    }
+
+    private static void Reading(Action<string, bool, string> check)
+    {
+        var ocr = new Ocr();
+        foreach (double ui in new[] { 1.0, 1.333, 0.8 })
+        {
+            string at = $"table at {1080 * ui:0}p";
+            TableView? Look(int tab, bool pack, params Put[] items)
+            {
+                using var shot = Draw(ui, tab, pack, items);
+                var lines = ocr.ReadAsync(shot, new Point(100, 50), ui < 0.9 ? 1.3 : 1).GetAwaiter().GetResult();
+                return CollectionTable.Read(ocr, shot, new Point(100, 50), lines, ui).GetAwaiter().GetResult();
+            }
+            string Say(TableView? v) => v == null ? "not seen" : $"tab {v.Tab} ticks {string.Join(" ", v.Ticks.Select(t => string.Join("+", t)))} counts {string.Join(" ", v.Counts.Select(c => $"{c.Cell}:{c.Have}/{c.Need}"))} pack {v.PackReady} {v.Grid}";
+            var a = Look(0, false, new Put(0, 1, 0, null), new Put(1, 2, 1, null), new Put(3, 1, 2, "0/1"), new Put(4, 1, 3, "0/10"));
+            check(at + ": tab, ticks and counts", Say(a).StartsWith("tab 0 ticks 0 1+2 counts 3:0/1 4:0/10 pack False"), Say(a));
+            var b = Look(2, false, new Put(0, 2, 1, "0/1"), new Put(2, 1, 2, "0/1"), new Put(3, 1, 4, "0/1"));
+            check(at + ": a wide item has one count, in its last cell", Say(b).StartsWith("tab 2 ticks  counts 1:0/1 2:0/1 3:0/1"), Say(b));
+            var full = Look(3, true, new Put(0, 1, 0, null), new Put(1, 1, 2, null), new Put(2, 1, 4, null));
+            check(at + ": everything in", Say(full).StartsWith("tab 3 ticks 0 1 2 counts  pack True"), Say(full));
+            if (a == null || b == null) continue;
+            var a2 = Look(0, false, new Put(0, 1, 0, null), new Put(1, 2, 1, null), new Put(3, 1, 2, null), new Put(4, 1, 3, "4/10"))!;
+            check(at + ": the same set with more handed in", a2.Counts is [{ Have: 4, Need: 10 }] && a2.Look().Same(a.Look()), Say(a2));
+            var other = Look(0, false, new Put(0, 1, 5, null), new Put(1, 2, 1, null), new Put(3, 1, 4, "0/1"), new Put(4, 1, 3, "0/10"))!;
+            check(at + ": another set in the same places", !other.Look().Same(a.Look(), 1), Say(other));
+            check(at + ": another tab", !Look(1, false, new Put(0, 1, 0, null), new Put(1, 2, 1, null), new Put(3, 1, 2, "0/1"), new Put(4, 1, 3, "0/10"))!.Look().Same(a.Look(), 1), "");
+            check(at + ": the mouse finds the cell", CollectionTable.CellAt(a.Grid, new Point(100 + (int)((614 + 76 * 3.5) * ui), 50 + (int)(300 * ui))) == 3 && CollectionTable.CellAt(a.Grid, new Point(5, 5)) == null, "");
+        }
+    }
+
+    /// <summary>The item box at the table has no price line: the name alone, from a real item box.</summary>
+    private static void Naming(Action<string, bool, string> check)
+    {
+        if (EditorTests.TestData() is not { } data) return;
+        string dir = Path.Combine(Path.GetTempPath(), "rro-name-" + Guid.NewGuid().ToString("N")[..6]);
+        try
+        {
+            using var shot = new Bitmap(Path.Combine(data, "key_pharmacy_sb.png"));
+            var game = new Rectangle(0, 0, shot.Width, shot.Height); double ui = shot.Height / 1080.0;
+            Bitmap Grab(Rectangle r) => shot.Clone(r, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+            Rectangle? box = null; var mouse = Point.Empty;
+            for (int x = 300; x < 1500 && box == null; x += 40) for (int y = 150; y < 700 && box == null; y += 25) box = TipFinder.Find(Grab, game, mouse = new Point(x, y), ui);
+            var s = new Store(dir); var ocr = new Ocr(); var e = new Engine(s, ocr);
+            check("table: item box found on the test picture", box != null, "none");
+            if (box is not { } b) return;
+            check("table: a name that is no collection item is left alone", e.ReadNameOnly(ocr, shot, Point.Empty, b, ui).GetAwaiter().GetResult() == null, "");
+            s.Sets.Add(new CollectionSet { Name = "Test", Tier = "Special", Items = { new SetItem { Name = "Room Key" } } });
+            var tip = e.ReadNameOnly(ocr, shot, Point.Empty, b, ui).GetAwaiter().GetResult();
+            check("table: name and colour read from the header alone", tip is { Title: "Room Key", Rarity: Rarity.Epic }, tip?.ToString() ?? "null");
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    /// <summary>The table's parts at the places they have in the game. The item pictures are made-up shapes.</summary>
+    private static Bitmap Draw(double ui, int tab, bool pack, Put[] items)
+    {
+        var bmp = new Bitmap((int)(1920 * ui), (int)(1080 * ui), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(bmp);
+        g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+        g.Clear(Color.FromArgb(92, 84, 70));
+        g.ScaleTransform((float)ui, (float)ui);
+        var lime = Color.FromArgb(196, 251, 51);
+        void Box(Color c, float x, float y, float w, float h) { using var b = new SolidBrush(c); g.FillRectangle(b, x, y, w, h); }
+        void Text(string t, string font, float px, FontStyle st, Color c, float x, float y) { using var f = new Font(font, px, st, GraphicsUnit.Pixel); using var b = new SolidBrush(c); g.DrawString(t, f, b, x, y, StringFormat.GenericTypographic); }
+        Box(Color.FromArgb(60, 57, 52), 600, 138, 490, 652);
+        Text("COLLECTIONS", "Impact", 22, FontStyle.Italic, Color.FromArgb(240, 238, 236), 614, 150);
+        for (int i = 0; i < 4; i++) Box(i == tab ? lime : Color.FromArgb(18, 18, 18), 614 + i * 115.5f, 191, 110, 45);
+        for (int i = 0; i < 4; i++) Box(i == tab ? Color.Black : Color.White, 660 + i * 115.5f, 204, 20, 20);
+        for (int c = 0; c < 18; c++) { Box(Color.FromArgb(78, 76, 72), 614 + c % 6 * 76, 269 + c / 6 * 76, 76, 76); Box(Color.FromArgb(50, 48, 45), 615 + c % 6 * 76, 270 + c / 6 * 76, 74, 74); }
+        foreach (var it in items)
+        {
+            float x = 615 + it.Cell % 6 * 76, y = 270 + it.Cell / 6 * 76, w = it.Wide * 76 - 2;
+            using (var bg = new LinearGradientBrush(new RectangleF(x, y - 1, w, 76), Color.FromArgb(34, 38, 32), tab == 2 ? Color.FromArgb(80, 40, 90) : Color.FromArgb(30, 84, 40), 90f)) g.FillRectangle(bg, x, y, w, 74);
+            var art = new[] { Color.Silver, Color.SlateGray, Color.IndianRed, Color.SaddleBrown, Color.SteelBlue, Color.Goldenrod }[it.Art];
+            if (it.Count == null) art = Color.FromArgb(art.R / 2, art.G / 2, art.B / 2);
+            using (var b = new SolidBrush(art)) if (it.Art % 2 == 0) g.FillEllipse(b, x + w / 2 - 24, y + 10, 48, 50); else g.FillRectangle(b, x + w / 2 - 27, y + 18, 54, 34);
+            if (it.Count == null)
+            {
+                float mx = x + w / 2, my = y + 37;
+                g.FillPolygon(new SolidBrush(lime), new[] { new PointF(mx - 13, my - 6), new(mx - 3, my + 2), new(mx + 13, my - 12), new(mx + 13, my - 1), new(mx - 3, my + 14), new(mx - 13, my + 5) });
+            }
+            else
+            {
+                using var f = new Font("Arial Narrow", 17, FontStyle.Bold, GraphicsUnit.Pixel);
+                float tw = g.MeasureString(it.Count, f, 200, StringFormat.GenericTypographic).Width;
+                Text(it.Count, "Arial Narrow", 17, FontStyle.Bold, Color.FromArgb(237, 245, 229), x + w - 5 - tw, y + 53);
+            }
+        }
+        Text("Refresh Collection", "Arial", 14, FontStyle.Bold, Color.White, 627, 516);
+        Text("When you pack a collection, you receive cargo that can", "Arial", 13, FontStyle.Bold, Color.Gray, 666, 617);
+        Text("be sold to the Smuggler.", "Arial", 13, FontStyle.Bold, Color.Gray, 760, 636);
+        Box(pack ? lime : Color.Black, 614, 681, 462, 42);
+        Text("PACK", "Impact", 20, FontStyle.Regular, pack ? Color.Black : Color.Gray, 825, 690);
+        return bmp;
+    }
+
+    // ------------------------------------------------------------ following the player's sets
+
+    private static readonly Rectangle Grid = new(614, 269, 456, 228);
+    private static Point Mid(int cell) => new(614 + 76 * (cell % 6) + 38, 269 + 76 * (cell / 6) + 38);
+
+    /// <summary>A view with one plain colour per cell: <paramref name="art"/> says what lies where.</summary>
+    private static TableView View(int tab, string art, int[] ticked, params (int Cell, int Have, int Need)[] counts)
+    {
+        var px = new byte[18 * 36 * 3];
+        for (int c = 0; c < 18; c++) for (int i = 0; i < 108; i++) px[c * 108 + i] = (byte)(c < art.Length ? art[c] * 7 % 256 : 40);
+        return new TableView(tab, Grid, ticked.Select(t => new[] { t }).ToList(), counts.Select(c => new TableCount(c.Cell, c.Have, c.Need)).ToList(), false, px);
+    }
+
+    private static void Following(Action<string, bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "rro-table-" + Guid.NewGuid().ToString("N")[..6]);
+        try
+        {
+            var s = new Store(dir); var w = new CollectionWatch(s); var t = DateTime.Now;
+            string? Show(TableView v, bool clear = true) { string? say = null; for (int i = 0; i < 2; i++) { t = t.AddSeconds(0.4); say = w.Seen(v, clear, t) ?? say; } return say; }
+            string? Point(string name, int cell) { t = t.AddSeconds(0.1); return w.Pointed(name, Mid(cell), t); }
+            void Leave() => t = t.AddMinutes(5);
+            CollectionSet Set(string part) => s.Sets.First(x => x.Name.Contains(part));
+            string On(string tier) => string.Join("|", s.Sets.Where(x => x.Active && x.Tier == tier).Select(x => x.Name));
+            string Have(CollectionSet x) => string.Join(" ", x.Items.Select(i => $"{i.Have}/{i.Need()}"));
+            var ztx = Set("ZTX Console"); var knife = Set("Cyber Collectible");
+
+            check("follow: not at the table, nothing happens", w.Pointed("ZTX Console", Mid(0), t) == null && !ztx.Active && !w.Open(t), "");
+            knife.Active = true; knife.Items[0].Count(1);
+            var one = View(2, "abc", new[] { 2 }, (0, 0, 1), (1, 0, 1));
+            check("follow: one look is not enough", w.Seen(one, true, t) == null, "");
+            var ask = Show(one);
+            check("follow: a new set asks to point at an item, once", ask?.Contains("point at one item") == true && Show(one) == null && knife.Active, ask ?? "nothing");
+            var got = Point("Ztx Console", 0);
+            check("follow: one item names the set, and it replaces the old one", On("Special") == ztx.Name && got?.Contains("MAFFI Ring") == true && !knife.Active && knife.Have() == 0, $"{On("Special")} {got}");
+            check("follow: an item in the bag beside it is not taken", w.Pointed("Cyber Collectible Knife", new Point(1200, 300), t) == null && !knife.Active, "");
+            Show(one, false); Point("DS MAX Headphones", 1);
+            check("follow: the only item left must be the ticked one", Have(ztx) == "0/1 0/1 1/1", Have(ztx));
+
+            s.Save(); s = new Store(dir); w = new CollectionWatch(s); ztx = Set("ZTX Console"); knife = Set("Cyber Collectible");
+            check("follow: looks and places are kept after a restart", ztx.Look?.Pixels.Length == 1944 && ztx.Items[0].Cell == 0, "");
+            ztx.Active = false; ztx.Items[2].Count(0);
+            Leave(); var back = Show(View(2, "abc", new[] { 0, 2 }, (1, 0, 1)));
+            check("follow: next time it is known without pointing", On("Special") == ztx.Name && back?.StartsWith("Special collection: ZTX") == true && Have(ztx) == "1/1 0/1 1/1", $"{On("Special")} {Have(ztx)} {back}");
+            ztx.Items[1].Count(1); Leave(); Show(View(2, "abc", new[] { 0, 2 }, (1, 0, 1)));
+            check("follow: what you counted yourself stays", ztx.Items[1].Have == 1, Have(ztx));
+            Leave(); Show(View(2, "abc", new[] { 0, 1, 2 }));
+            check("follow: all ticked is complete", ztx.Complete(), Have(ztx));
+            var next = Show(View(2, "xyz", Array.Empty<int>(), (0, 0, 1), (1, 0, 1), (2, 0, 1)));
+            check("follow: packed, so the old set goes and it asks for the new one", !ztx.Active && ztx.Have() == 0 && next?.Contains("point at one item") == true, next ?? "nothing");
+            var two = Point("Deity Statue", 0);
+            check("follow: an item two sets share is not enough", On("Special") == "" && two?.Contains("another one") == true, On("Special"));
+            Point("Glucometer", 2);
+            check("follow: the next item settles it", On("Special").Contains("Vial With Liquid"), On("Special"));
+
+            // Pointing before the table had a clear view (the item box covers it).
+            Leave(); var cards = Set("CollectiToy #3"); var v3 = View(2, "pqr", new[] { 0 }, (1, 0, 1), (2, 0, 1));
+            Show(v3, false); Point("CollectiToy #3 Figure", 0); Show(v3);
+            check("follow: pointed at first, seen clearly after", On("Special") == cards.Name && cards.Look != null && Have(cards) == "1/1 0/1 0/1", $"{On("Special")} {Have(cards)}");
+            var fresh = View(2, "klm", Array.Empty<int>(), (0, 0, 1), (1, 0, 1), (2, 0, 1));
+            check("follow: refreshed to another set, not taken for the last one", Show(fresh)?.Contains("point at") == true && cards.Look?.Same(fresh.Look(), 1) == false, "");
+
+            // Items that need more than one are read from their count, no pointing needed.
+            Leave(); var air = Set("AIR-P Laptop");
+            Show(View(0, "edcb", Array.Empty<int>(), (0, 4, 10), (1, 0, 1), (2, 0, 1), (3, 0, 1))); Point("AIR-P Laptop", 1);
+            check("follow: x/10 is counted", Have(air) == "0/1 0/1 0/1 4/10" && On("Special") != "" && On("Basic") == air.Name, Have(air));
+            var hint = Show(View(0, "edcb", new[] { 0, 2 }, (1, 0, 1), (3, 0, 1)));
+            check("follow: a done x/10 is known, the other tick is asked for", Have(air) == "0/1 0/1 0/1 10/10" && hint?.Contains("ticked items") == true, $"{Have(air)} {hint}");
+            Point("G-FLOW Smartphone", 2);
+            check("follow: and crossed off once pointed at", Have(air) == "0/1 1/1 0/1 10/10", Have(air));
+        }
+        finally { try { Directory.Delete(dir, true); } catch { } }
+    }
+}

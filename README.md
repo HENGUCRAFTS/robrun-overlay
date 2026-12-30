@@ -5,7 +5,7 @@ A free, lightweight tool to keep track of all the important stuff in the Steam g
 - **Item cards.** Hover an item and a card appears beside the game's own box. For keys it shows which safe or room they open, what to bring and what is inside.
 - **Weed farm timer.** Starts by itself when you harvest and counts down to the next one, with your plants and boosts taken into account.
 - **Session money.** What you earned, what you spent and how much that is per hour. After a crash you can carry on with the last session.
-- **Collections.** Items from the sets you are collecting light up gold, so you do not sell them by mistake.
+- **Collections.** Items from the sets you are collecting light up gold, so you do not sell them by mistake. A shopping list on screen shows what is still missing. Point at an item in your Collection Table and it fills itself in.
 
 ## Install
 

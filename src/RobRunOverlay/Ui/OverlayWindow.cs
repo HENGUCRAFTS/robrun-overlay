@@ -20,7 +20,7 @@ public sealed class OverlayWindow : Window
     private readonly ContentControl _card = new(), _pill = new(), _farm = new(), _toast = new(), _timer = new(), _list = new();
     private Rect? _game;
     private double _dpi = 1;
-    private bool _pillExpanded, _farmVisible, _userHidden;
+    private bool _pillExpanded, _farmVisible, _userHidden, _listAside;
     private HoverInfo? _hover;
     private readonly DispatcherTimer _tick, _toastTimer, _maskTick;
     private IntPtr _hwnd;
@@ -80,7 +80,7 @@ public sealed class OverlayWindow : Window
             if (id == 2) { _userHidden = !_userHidden; _root.Visibility = _userHidden ? Visibility.Hidden : Visibility.Visible; }
             else if (id == 3) { _pillExpanded = !_pillExpanded; RefreshPanels(); }
             else if (id == 7) { _s.Settings.ShowHarvestTimer = !_s.Settings.ShowHarvestTimer; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowHarvestTimer ? "Harvest timer on" : "Harvest timer hidden (Ctrl+Shift+T to show)"); }
-            else if (id == 8) { _s.Settings.ShowCollections = !_s.Settings.ShowCollections; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowCollections ? (CollectionCard.View(_s) == null ? "Collection list on. Pick your sets in Ctrl+Shift+O, Collections." : "Collection list on") : "Collection list hidden (Ctrl+Shift+L to show)"); }
+            else if (id == 8) { _s.Settings.ShowCollections = !_s.Settings.ShowCollections; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowCollections ? (CollectionCard.View(_s) == null ? "Collection list on. Open your Collection Table and point at an item." : "Collection list on") : "Collection list hidden (Ctrl+Shift+L to show)"); }
             HotKey?.Invoke(id);
             handled = true;
         }
@@ -141,6 +141,9 @@ public sealed class OverlayWindow : Window
         Fade(_card, 1, 50);
     }
 
+    /// <summary>The list steps aside while a game screen is open: the player's equipment and cash are in that corner.</summary>
+    public void SetListAside(bool v) { _listAside = v; RefreshPanels(); }
+
     public void SetFarmVisible(bool v) { _farmVisible = v; RefreshPanels(); }
 
     public void Toast(string text)
@@ -164,7 +167,7 @@ public sealed class OverlayWindow : Window
         var session = Fill(_pill, st.ShowSessionPill ? Cards.SessionPill(_s, _pillExpanded) : null, ui);
         var timer = Fill(_timer, st.ShowHarvestTimer ? Cards.HarvestChip(_s) : null, ui);
         var farm = Fill(_farm, _farmVisible ? Cards.FarmPanel(_s) : null, ui);
-        var list = Fill(_list, st.ShowCollections ? CollectionCard.View(_s) : null, ui);
+        var list = Fill(_list, _listAside ? null : CollectionCard.View(_s), ui);
 
         var at = HudLayout.Place(new Size(_root.Width, _root.Height), ui, session, timer, farm, list, _dpi);
         if (at.ListScale < 1 && _list.Content is FrameworkElement lv) lv.LayoutTransform = new ScaleTransform(ui * at.ListScale, ui * at.ListScale);

@@ -13,6 +13,9 @@ public static class PatchNotes
 
     public static readonly IReadOnlyList<Note> All = new Note[]
     {
+        new("0.3.1", new(2026, 12, 30),
+            "The collection list now sits under the session bar",
+            "Point at an item in your Collection Table and the list fills itself in"),
         new("0.3.0", new(2026, 12, 30),
             "New: a collection shopping list on your screen (Ctrl+Shift+L)",
             "Bigger tables and icons on the Weed farm page",

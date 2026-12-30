@@ -48,19 +48,21 @@ internal static class HudTests
             {
                 var at = HudLayout.Place(screen, ui, Sz(361.1, 30.2), Sz(118.9, 30.2), Sz(276, fh), Sz(280, lh));
                 string name = $"hud {w}x{h}, panel {fh:0} list {lh:0}", got = at.ToString();
-                check(name + ": farm panel and list touch the left edge", at.Farm.X == 0 && at.List.X == 0, got);
+                check(name + ": farm panel touches the left edge, list the right", at.Farm.X == 0 && at.List.Right == w, got);
                 check(name + ": bar fills the corner, no gap", at.Session.Right == w && at.Session.Top == 0 && at.Timer.Top == 0 && at.Timer.Right == at.Session.Left, got);
-                check(name + ": list below the farm panel", at.List.Top > at.Farm.Bottom && at.List.Top - at.Farm.Bottom <= 10 * ui, got);
+                check(name + ": list right under the bar", at.List.Top > at.Session.Bottom && at.List.Top - at.Session.Bottom <= 10 * ui && !at.List.IntersectsWith(at.Farm), got);
                 check(name + ": inside the screen", new[] { at.Session, at.Timer, at.Farm, at.List }.All(r => new Rect(screen).Contains(r)), got);
-                check(name + ": clear of the minimap and the team list", at.Farm.Top >= 220 * hud && at.List.Bottom <= HudLayout.TeamTop * hud + 1, got);
-                check(name + ": list still readable", at.ListScale is >= 0.6 and <= 1, got);
+                check(name + ": clear of the minimap and the team list", at.Farm.Top >= 220 * hud && at.Farm.Bottom <= HudLayout.TeamTop * hud + 1, got);
+                check(name + ": list full size", at.ListScale == 1, got);
             }
             var alone = HudLayout.Place(screen, ui, null, Sz(118.9, 30.2), null, Sz(280, 400));
-            check($"hud {w}x{h}: list alone takes the farm panel's place, full size, off the chat", alone.Farm.IsEmpty && alone.List.X == 0 && alone.ListScale > 0.9 && alone.List.Bottom <= HudLayout.ChatTop * hud + 1, alone.ToString());
+            check($"hud {w}x{h}: list under the countdown when that is alone", alone.Farm.IsEmpty && alone.List.Right == w && alone.List.Top > alone.Timer.Bottom, alone.ToString());
+            var bare = HudLayout.Place(screen, ui, null, null, null, Sz(280, 400));
+            check($"hud {w}x{h}: list alone takes the corner", bare.List.Top == 0 && bare.List.Right == w, bare.ToString());
             check($"hud {w}x{h}: countdown alone takes the corner", alone.Session.IsEmpty && alone.Timer.Right == w, alone.ToString());
         }
         var silly = HudLayout.Place(new Size(1366, 768), 0.75, null, null, new Size(276, 700), new Size(280, 900));
-        check("hud: far too much to show still stays on screen, no overlap", silly.Farm.Bottom <= 768 && silly.List.Bottom <= 768 && silly.List.Top >= silly.Farm.Bottom, silly.ToString());
+        check("hud: far too much to show still stays on screen, no overlap", silly.Farm.Bottom <= 768 && silly.List.Bottom <= 768 && !silly.List.IntersectsWith(silly.Farm), silly.ToString());
         var dpi = HudLayout.Place(new Size(2560 / 1.5, 1440 / 1.5), 1440 / 1080.0 / 1.5, new Size(321.3, 26.9), new Size(105.7, 26.9), new Size(245.3, 158.6), null, 1.5);
         bool Whole(double v) => Math.Abs(v * 1.5 - Math.Round(v * 1.5)) < 0.001;
         check("hud: whole pixels at 150% Windows scaling", new[] { dpi.Session.X, dpi.Session.Height, dpi.Timer.X, dpi.Farm.Y, dpi.Farm.Width, dpi.Farm.Height }.All(Whole), dpi.ToString());

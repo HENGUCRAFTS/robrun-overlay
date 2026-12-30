@@ -21,8 +21,9 @@ internal static class CollectionTests
         {
             var s = new Store(dir);
             var st = s.Settings;
-            check("list: off by default, all tiers on", !st.ShowCollections && st.ShowTierUnique && st.ShowTierSpecial && st.ShowTierUncommon && st.ShowTierBasic, "");
-            st.ShowCollections = true;
+            check("list: on by default, all tiers on", st.ShowCollections && st.ShowTierUnique && st.ShowTierSpecial && st.ShowTierUncommon && st.ShowTierBasic, "");
+            File.WriteAllText(Path.Combine(dir, "settings.json"), "{\"ShowCollections\": false}");
+            check("list: on after updating from 0.3.0, where it was off by default", new Store(dir).Settings.ShowCollections, "off");
             check("list: nothing collected, nothing shown", CollectionCard.View(s) == null, "a card");
 
             CollectionSet First(string tier) => s.Sets.First(x => x.Tier == tier);

@@ -11,7 +11,7 @@ namespace RobRunOverlay.Ui;
 /// <summary>The collection shopping list on the HUD: what the sets you are collecting still need.</summary>
 public static class CollectionCard
 {
-    /// <summary>Card width (the farm panel's, they stack) and the tallest it gets, at 1080p. The game's own chat starts below that.</summary>
+    /// <summary>Card width and the tallest it gets, at 1080p.</summary>
     public const double Width = 276, MaxHeight = 440;
     private const double HeadH = 27, DoneH = 21, LineH = 24, Edge = 1;
     /// <summary>Row heights: roomy, or tight when the four sets the game gives you (14 items) would not fit otherwise.</summary>
@@ -88,10 +88,10 @@ public static class CollectionCard
         if (plan.More > 0) p.Children.Add(Foot(Line($"+{plan.More} more", 12.5, Quiet)));
         foreach (var (label, count) in plan.Complete) p.Children.Add(Foot(CompleteLine(label, count)));
 
-        // Flush against the left edge of the screen: a lime strip there, thin lines on the other sides.
-        var body = new Border { BorderBrush = Theme.Line, BorderThickness = new Thickness(0, Edge, Edge, Edge), Child = p };
+        // Flush against the right edge of the screen: a lime strip there, thin lines on the other sides.
+        var body = new Border { BorderBrush = Theme.Line, BorderThickness = new Thickness(Edge, Edge, 0, Edge), Child = p };
         var strip = new Border { Width = 3, Background = Theme.Lime };
-        DockPanel.SetDock(strip, Dock.Left);
+        DockPanel.SetDock(strip, Dock.Right);
         return new Border
         {
             Width = Width, Background = Theme.HudPanel, SnapsToDevicePixels = true, UseLayoutRounding = true,

@@ -82,6 +82,7 @@ public static class Program
         engine.GameRect += r => d.BeginInvoke(() => overlay.SetGame(r));
         engine.Hover += h => d.BeginInvoke(() => overlay.ShowHover(h));
         engine.FarmVisible += v => d.BeginInvoke(() => overlay.SetFarmVisible(v));
+        engine.ListAside += v => d.BeginInvoke(() => overlay.SetListAside(v));
         engine.Toast += t => d.BeginInvoke(() => overlay.Toast(t));
         engine.SessionChanged += () => d.BeginInvoke(() => overlay.RefreshPanels());
         overlay.HotKey += id =>
@@ -213,6 +214,12 @@ public static class Program
             var mid = new Rectangle(shot.Width * 15 / 100, shot.Height * 15 / 100, shot.Width * 70 / 100, shot.Height * 70 / 100);
             using var midBmp = shot.Clone(mid, shot.PixelFormat);
             report.AppendLine($"purple: {FarmLogic.PurpleShare(midBmp):0.000}");
+        }
+        {
+            // The game's height can be given (table=1364) for a picture that is only a part of the screen.
+            double tui = args.FirstOrDefault(a => a.StartsWith("table=")) is { } th ? int.Parse(th[6..]) / 1080.0 : ui;
+            var tv = CollectionTable.Read(ocr, shot, System.Drawing.Point.Empty, full, tui).GetAwaiter().GetResult();
+            report.AppendLine(tv == null ? "collection table: no" : $"collection table: {tv.Tier}, grid {tv.Grid}, ticks [{string.Join(" ", tv.Ticks.Select(t => string.Join("+", t)))}], counts [{string.Join(" ", tv.Counts.Select(c => $"{c.Cell}:{c.Have}/{c.Need}"))}], pack ready {tv.PackReady}");
         }
         report.AppendLine($"facts: deal={facts.DealTotal} bonus={facts.FenceBonus} bag={facts.BagValue} fence={facts.FencePanel} headers=[{string.Join(", ", facts.Headers.Select(h => h.Header))}]");
 
@@ -501,6 +508,7 @@ public static class Program
         Tests.SessionTests.Run(Check);
         Tests.HudTests.Run(Check);
         Tests.CollectionTests.Run(Check);
+        Tests.TableTests.Run(Check);
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "selftest.txt"), sb.ToString() + $"\n{fails} failed\n");
         return fails;
     }
