@@ -3,14 +3,16 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace RobRunOverlay.Core;
 
 /// <summary>
-/// Icons for the farm editor: plants and boosts, cropped from the player's own screen when the grow table and
-/// Modify screens are read, saved under data\icons. Nothing is taken from the game's files.
-/// Keys: "plant-Uncommon", "plant-Epic", "plant-Legendary", "boost-0" (UV lamp), "boost-1" (pump), "boost-2" (fan).
+/// Pictures for the farm editor and the collection list. Those in seed\icons ship with the app; others are cut from the
+/// player's own screen and saved under data\icons. Nothing is taken from the game's files.
+/// Farm keys: "plant-Uncommon", "plant-Epic", "plant-Legendary", "boost-0" (UV lamp), "boost-1" (pump), "boost-2" (fan).
+/// Items: "item-" and the name, see <see cref="ItemKey"/>.
 /// </summary>
 public static class Icons
 {
@@ -19,6 +21,7 @@ public static class Icons
     /// <summary>Last write time of each icon file as far as we know (MinValue = none on disk).</summary>
     private static readonly Dictionary<string, DateTime> Saved = new();
     private static readonly HashSet<string> Pending = new();
+    private static readonly HashSet<string> Refused = new();   // logged once each
     private static readonly Dictionary<string, (System.Windows.Media.ImageSource? Img, DateTime Stamp, DateTime Checked)> Cache = new();
 
     /// <summary>Re-capture an icon once it is this old (the game may restyle them in a patch).</summary>
@@ -36,26 +39,29 @@ public static class Icons
 
     public static void Init(string dir)
     {
-        lock (Gate) { _dir = dir; Saved.Clear(); Pending.Clear(); Cache.Clear(); }
+        lock (Gate) { _dir = dir; Saved.Clear(); Pending.Clear(); Refused.Clear(); Cache.Clear(); }
     }
 
     public static string PathOf(string key) => Path.Combine(Dir, key + ".png");
 
+    /// <summary>The picture that ships with the app, when there is one.</summary>
+    public static string SeedOf(string key) => Path.Combine(AppContext.BaseDirectory, "seed", "icons", key + ".png");
+
+    /// <summary>
+    /// Which file to show. The shipped plants, pump and fan are the clean ones. The shipped UV lamp is only the grey shape
+    /// of its empty slot, so the player's own picture of it wins, as it does for items.
+    /// </summary>
+    private static string FileFor(string key)
+    {
+        string own = PathOf(key), seed = SeedOf(key);
+        bool seedFirst = key != Lamp && Keys.Contains(key);
+        return seedFirst ? (File.Exists(seed) ? seed : own) : (File.Exists(own) ? own : seed);
+    }
+
+    private const string Lamp = "boost-0";
     public static readonly string[] Keys = { "plant-Uncommon", "plant-Epic", "plant-Legendary", "boost-0", "boost-1", "boost-2" };
 
     // ---------------------------------------------------------------- where the pictures are
-
-    /// <summary>
-    /// The plant picture of a grow table slot, in shot coordinates. Measured on a 1080p-scaled grow table: the slot
-    /// starts 116 px above the top of the TAKE text and the growth bar sits 16 px above it; the plant is centred on
-    /// the button. Narrow enough to leave out the small transfer badge in the slot's top-right corner.
-    /// </summary>
-    public static Rectangle PlantRect(GrowPlant p, Point origin, double ui)
-    {
-        int cx = p.Box.Left + p.Box.Width / 2 - origin.X, top = p.Box.Top - origin.Y;
-        int w = (int)Math.Round(88 * ui), h = (int)Math.Round(96 * ui);
-        return new Rectangle(cx - w / 2, top - (int)Math.Round(116 * ui), w, h);
-    }
 
     /// <summary>A Modify screen boost tile in shot coordinates, trimmed of its 2 px edge.</summary>
     public static Rectangle BoostRect(BoostTile t, Point origin, double ui)
@@ -66,29 +72,36 @@ public static class Icons
 
     // ---------------------------------------------------------------- capture
 
-    /// <summary>Called by the engine after a grow table screen read. <paramref name="origin"/> = shot's top-left on screen.</summary>
-    public static void OnGrowScreen(Bitmap shot, Point origin, IReadOnlyList<GrowPlant> plants, double ui)
-    {
-        try
-        {
-            foreach (var p in plants)
-            {
-                if (p.Rarity is not (Rarity.Uncommon or Rarity.Epic or Rarity.Legendary)) continue;
-                Capture("plant-" + p.Rarity, shot, PlantRect(p, origin, ui));
-            }
-        }
-        catch (Exception ex) { Log.Write("icons grow: " + ex.Message); }
-    }
-
-    /// <summary>Called by the engine after a Modify screen read.</summary>
+    /// <summary>Called by the engine after a Modify screen read. Only the UV lamp still needs a picture from the game.</summary>
     public static void OnModifyScreen(Bitmap shot, Point origin, IReadOnlyList<BoostTile> tiles, double ui)
     {
-        try
-        {
-            for (int k = 0; k < Math.Min(3, tiles.Count); k++)
-                if (tiles[k].Installed) Capture("boost-" + k, shot, BoostRect(tiles[k], origin, ui));
-        }
-        catch (Exception ex) { Log.Write("icons modify: " + ex.Message); }
+        if (tiles.Count == 0 || !tiles[0].Installed) return;
+        var r = Rectangle.Intersect(BoostRect(tiles[0], origin, ui), new Rectangle(0, 0, shot.Width, shot.Height));
+        if (r.Width < 16 || r.Height < 16) return;
+        Capture(Lamp, shot, r, crop => (ItemPicture.Cut(crop, ui, out var why), why));
+    }
+
+    /// <summary>
+    /// Called by the engine after the card for an item is up. Keeps the hovered slot's picture when the item belongs to a
+    /// collection and there is none yet, or an old one. <paramref name="shot"/> is the grab the item box was read from, and
+    /// <paramref name="covered"/> where the overlay itself was drawn at that moment.
+    /// </summary>
+    public static void OnItem(Store store, Tooltip tip, Bitmap shot, Point origin, Point cursor, Rectangle[] covered)
+    {
+        if (CollectionName(store, tip.Title) is not { } name) return;
+        Capture(ItemKey(name), shot, new Rectangle(0, 0, shot.Width, shot.Height),
+            crop => (ItemPicture.Take(crop, origin, tip.Box, cursor, covered, out var why), why));
+    }
+
+    /// <summary>
+    /// The item's name as the collection lists spell it, or null when it is in none. A misread letter is fine, but not a
+    /// different number (figure #1 is not figure #3) or a title that fits two items.
+    /// </summary>
+    internal static string? CollectionName(Store store, string title)
+    {
+        static string Digits(string s) => new(s.Where(char.IsDigit).ToArray());
+        var names = store.SetsContaining(title).Select(x => x.Need.Name).DistinctBy(Store.Norm).ToList();
+        return names.FirstOrDefault(n => Store.Norm(n) == Store.Norm(title)) ?? (names.Count == 1 && Digits(names[0]) == Digits(title) ? names[0] : null);
     }
 
     /// <summary>True when the icon is missing or stale and no save is under way. Touches the disk once per key.</summary>
@@ -109,27 +122,38 @@ public static class Icons
         }
     }
 
-    private static void Capture(string key, Bitmap shot, Rectangle r)
+    /// <summary>Copies the area and does the rest on a worker thread, only when the picture is wanted.</summary>
+    private static void Capture(string key, Bitmap shot, Rectangle area, Func<Bitmap, (Bitmap? Picture, string Why)> cut)
     {
-        r = Rectangle.Intersect(r, new Rectangle(0, 0, shot.Width, shot.Height));
-        if (r.Width < 16 || r.Height < 16 || !Wanted(key)) return;
-        Bitmap crop;
-        try { crop = shot.Clone(r, PixelFormat.Format32bppArgb); }
-        catch { lock (Gate) Pending.Remove(key); throw; }
-        if (SaveInline) Save(key, crop);
-        else Task.Run(() => Save(key, crop));
+        Bitmap? crop = null;
+        try
+        {
+            if (!Wanted(key)) return;
+            crop = shot.Clone(area, PixelFormat.Format32bppArgb);
+        }
+        catch (Exception ex) { Log.Write($"icon {key}: {ex.Message}"); lock (Gate) Pending.Remove(key); return; }
+        if (SaveInline) Save(key, crop, cut);
+        else Task.Run(() => Save(key, crop, cut));
     }
 
-    private static void Save(string key, Bitmap crop)
+    private static void Save(string key, Bitmap crop, Func<Bitmap, (Bitmap? Picture, string Why)> cut)
     {
         try
         {
+            var (made, why) = cut(crop);
+            using var pic = made;
+            if (pic == null)
+            {
+                bool first; lock (Gate) first = Refused.Add(key + why);
+                if (first) Log.Write($"icon {key} not taken: {why}");
+                return;
+            }
             string path = PathOf(key), tmp = path + ".tmp";
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using (var cut = Cutout(crop)) cut.Save(tmp, ImageFormat.Png);
+            pic.Save(tmp, ImageFormat.Png);
             File.Move(tmp, path, true);
             lock (Gate) { Saved[key] = DateTime.Now; Cache.Remove(key); }
-            Log.Write($"icon captured: {key} {crop.Width}x{crop.Height}");
+            Log.Write($"icon captured: {key} {pic.Width}x{pic.Height}");
             Captured?.Invoke(key);
         }
         catch (Exception ex) { Log.Write($"icon save {key}: {ex.Message}"); }
@@ -138,60 +162,6 @@ public static class Icons
             crop.Dispose();
             lock (Gate) Pending.Remove(key);
         }
-    }
-
-    /// <summary>
-    /// Makes the slot's own background see-through, so the picture sits on any rarity colour in the editor.
-    /// The game's slots are a vertical gradient: the background of each row is read off the crop's left and right
-    /// edges (median, smoothed over neighbouring rows so a leaf touching the edge does not count). Colours stay as
-    /// they are; only alpha is set.
-    /// </summary>
-    internal static Bitmap Cutout(Bitmap src)
-    {
-        int w = src.Width, h = src.Height;
-        var rect = new Rectangle(0, 0, w, h);
-        var bmp = src.Clone(rect, PixelFormat.Format32bppArgb);
-        var data = bmp.LockBits(rect, ImageLockMode.ReadWrite, PixelFormat.Format32bppArgb);
-        try
-        {
-            int stride = data.Stride;
-            var px = new byte[stride * h];
-            System.Runtime.InteropServices.Marshal.Copy(data.Scan0, px, 0, px.Length);
-            int edge = Math.Max(2, w / 24);
-            var rows = new int[h, 3];
-            var tmp = new List<int>[] { new(), new(), new() };
-            for (int y = 0; y < h; y++)
-            {
-                foreach (var l in tmp) l.Clear();
-                for (int x = 0; x < w; x++)
-                {
-                    if (x >= edge && x < w - edge) continue;
-                    int o = y * stride + x * 4;
-                    for (int c = 0; c < 3; c++) tmp[c].Add(px[o + c]);
-                }
-                for (int c = 0; c < 3; c++) { tmp[c].Sort(); rows[y, c] = tmp[c][tmp[c].Count / 2]; }
-            }
-            int win = Math.Max(3, h / 7);
-            var bg = new int[h, 3];
-            for (int y = 0; y < h; y++)
-                for (int c = 0; c < 3; c++)
-                {
-                    tmp[c].Clear();
-                    for (int yy = Math.Max(0, y - win); yy <= Math.Min(h - 1, y + win); yy++) tmp[c].Add(rows[yy, c]);
-                    tmp[c].Sort(); bg[y, c] = tmp[c][tmp[c].Count / 2];
-                }
-            for (int y = 0; y < h; y++)
-                for (int x = 0; x < w; x++)
-                {
-                    int o = y * stride + x * 4;
-                    int db = px[o] - bg[y, 0], dg = px[o + 1] - bg[y, 1], dr = px[o + 2] - bg[y, 2];
-                    double d = Math.Sqrt(db * db + dg * dg + dr * dr);
-                    px[o + 3] = (byte)(Math.Clamp((d - 14) / 26, 0, 1) * 255);
-                }
-            System.Runtime.InteropServices.Marshal.Copy(px, 0, data.Scan0, px.Length);
-        }
-        finally { bmp.UnlockBits(data); }
-        return bmp;
     }
 
     // ---------------------------------------------------------------- use
@@ -206,7 +176,7 @@ public static class Icons
         DateTime stamp = DateTime.MinValue;
         try
         {
-            var path = PathOf(key);
+            var path = FileFor(key);
             if (File.Exists(path))
             {
                 stamp = File.GetLastWriteTimeUtc(path);
@@ -228,6 +198,12 @@ public static class Icons
         lock (Gate) Cache[key] = (img, stamp, now);
         return img;
     }
+
+    /// <summary>File key of a loot item's picture: "DIGITAL SOUL Comic Book" -> "item-digital-soul-comic-book".</summary>
+    public static string ItemKey(string name) => "item-" + System.Text.RegularExpressions.Regex.Replace(name.ToLowerInvariant(), "[^a-z0-9]+", "-").Trim('-');
+
+    /// <summary>A loot item's picture, or null when none ships with the app and the player has not hovered it yet.</summary>
+    public static System.Windows.Media.ImageSource? Item(string name) => Get(ItemKey(name));
 
     /// <summary>Forget loaded images so the next Get re-reads the files (after a capture).</summary>
     public static void Invalidate(string key) { lock (Gate) Cache.Remove(key); }

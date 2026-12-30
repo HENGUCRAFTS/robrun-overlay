@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -16,13 +17,16 @@ public sealed class OverlayWindow : Window
 {
     private readonly Store _s;
     private readonly Canvas _root = new() { IsHitTestVisible = false };
-    private readonly ContentControl _card = new(), _pill = new(), _farm = new(), _toast = new(), _timer = new();
+    private readonly ContentControl _card = new(), _pill = new(), _farm = new(), _toast = new(), _timer = new(), _list = new();
     private Rect? _game;
     private double _dpi = 1;
     private bool _pillExpanded, _farmVisible, _userHidden;
     private HoverInfo? _hover;
     private readonly DispatcherTimer _tick, _toastTimer, _maskTick;
     private IntPtr _hwnd;
+
+    /// <summary>Everything drawn over the game, bottom to top: the hover card covers the panels, a message covers all.</summary>
+    private ContentControl[] Layers => new[] { _list, _farm, _pill, _timer, _card, _toast };
 
     public event Action<int>? HotKey;
 
@@ -33,7 +37,7 @@ public sealed class OverlayWindow : Window
         ShowInTaskbar = false; Topmost = true; ShowActivated = false; ResizeMode = ResizeMode.NoResize;
         Left = -10; Top = -10; Width = 1; Height = 1;
         Content = _root;
-        foreach (var c in new[] { _card, _pill, _farm, _timer, _toast }) { c.Opacity = 0; _root.Children.Add(c); }
+        foreach (var c in Layers) { c.Opacity = 0; c.HorizontalContentAlignment = HorizontalAlignment.Stretch; c.VerticalContentAlignment = VerticalAlignment.Stretch; _root.Children.Add(c); }
         TextOptions.SetTextFormattingMode(_root, TextFormattingMode.Display);
 
         _tick = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -61,6 +65,7 @@ public sealed class OverlayWindow : Window
         Native.RegisterHotKey(_hwnd, 5, m, 0x46); // F  I harvested everything: restart the farm timers
         Native.RegisterHotKey(_hwnd, 6, m, 0x4E); // N  new session
         Native.RegisterHotKey(_hwnd, 7, m, 0x54); // T  harvest timer on/off
+        Native.RegisterHotKey(_hwnd, 8, m, 0x4C); // L  collection shopping list on/off
         _tick.Start();
     }
 
@@ -75,6 +80,7 @@ public sealed class OverlayWindow : Window
             if (id == 2) { _userHidden = !_userHidden; _root.Visibility = _userHidden ? Visibility.Hidden : Visibility.Visible; }
             else if (id == 3) { _pillExpanded = !_pillExpanded; RefreshPanels(); }
             else if (id == 7) { _s.Settings.ShowHarvestTimer = !_s.Settings.ShowHarvestTimer; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowHarvestTimer ? "Harvest timer on" : "Harvest timer hidden (Ctrl+Shift+T to show)"); }
+            else if (id == 8) { _s.Settings.ShowCollections = !_s.Settings.ShowCollections; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowCollections ? (CollectionCard.View(_s) == null ? "Collection list on. Pick your sets in Ctrl+Shift+O, Collections." : "Collection list on") : "Collection list hidden (Ctrl+Shift+L to show)"); }
             HotKey?.Invoke(id);
             handled = true;
         }
@@ -101,7 +107,7 @@ public sealed class OverlayWindow : Window
     {
         if (_game is not Rect g || _userHidden) { Core.Mask.Rects = Array.Empty<System.Drawing.Rectangle>(); return; }
         var list = new List<System.Drawing.Rectangle>();
-        foreach (var c in new[] { _card, _pill, _farm, _timer, _toast })
+        foreach (var c in Layers)
         {
             if (c.Opacity < 0.02 || c.ActualWidth < 1) continue;
             double x = Canvas.GetLeft(c), y = Canvas.GetTop(c);
@@ -128,9 +134,8 @@ public sealed class OverlayWindow : Window
         // Beside the game's tooltip, never on top of it.
         double tl = (h.Tip.Box.Left - g.Left) / _dpi, tr = (h.Tip.Box.Right - g.Left) / _dpi, tt = (h.Tip.Box.Top - g.Top) / _dpi;
         double gap = 8 * Ui;
-        double x = tr + gap;
-        if (x + size.Width > _root.Width - 4) x = tl - gap - size.Width;
-        if (x < 4) x = Math.Max(4, _root.Width - size.Width - 4);
+        double? mouse = Native.CursorVisible(out var pos) ? (pos.X - g.Left) / _dpi : null;
+        double x = HudLayout.CardLeft(tl, tr, mouse, size.Width, _root.Width, gap);
         double y = Math.Clamp(tt, 4, Math.Max(4, _root.Height - size.Height - 4));
         Canvas.SetLeft(_card, x); Canvas.SetTop(_card, y);
         Fade(_card, 1, 50);
@@ -154,42 +159,62 @@ public sealed class OverlayWindow : Window
     {
         if (_game is null) return;
         double ui = Ui;
-        if (_s.Settings.ShowSessionPill)
-        {
-            var pill = Cards.SessionPill(_s, _pillExpanded); pill.LayoutTransform = new ScaleTransform(ui, ui);
-            _pill.Content = pill;
-            _pill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            Canvas.SetLeft(_pill, _root.Width - _pill.DesiredSize.Width - 8 * ui);
-            Canvas.SetTop(_pill, 4 * ui);
-            if (_pill.Opacity < 0.9) Fade(_pill, 0.96, 200);
-        }
-        else Fade(_pill, 0);
+        var st = _s.Settings;
+        // Each size at this screen's scale; null = not showing.
+        var session = Fill(_pill, st.ShowSessionPill ? Cards.SessionPill(_s, _pillExpanded) : null, ui);
+        var timer = Fill(_timer, st.ShowHarvestTimer ? Cards.HarvestChip(_s) : null, ui);
+        var farm = Fill(_farm, _farmVisible ? Cards.FarmPanel(_s) : null, ui);
+        var list = Fill(_list, st.ShowCollections ? CollectionCard.View(_s) : null, ui);
 
-        // Harvest countdown: always on (unless hidden), left of the pill over the EARLY ACCESS line.
-        if (_s.Settings.ShowHarvestTimer && Cards.HarvestChip(_s) is { } chip)
-        {
-            chip.LayoutTransform = new ScaleTransform(ui, ui);
-            _timer.Content = chip;
-            _timer.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double pillLeft = Canvas.GetLeft(_pill);
-            double right = _s.Settings.ShowSessionPill && !double.IsNaN(pillLeft) ? pillLeft - 8 * ui : _root.Width - 8 * ui;
-            Canvas.SetLeft(_timer, right - _timer.DesiredSize.Width);
-            Canvas.SetTop(_timer, 4 * ui);
-            if (_timer.Opacity < 0.9) Fade(_timer, 0.96, 200);
-        }
-        else if (_timer.Opacity > 0) Fade(_timer, 0, 200);
+        var at = HudLayout.Place(new Size(_root.Width, _root.Height), ui, session, timer, farm, list, _dpi);
+        if (at.ListScale < 1 && _list.Content is FrameworkElement lv) lv.LayoutTransform = new ScaleTransform(ui * at.ListScale, ui * at.ListScale);
+        Put(_pill, at.Session, 0.96);
+        Put(_timer, at.Timer, 0.96);
+        Put(_farm, at.Farm, 1);
+        Put(_list, at.List, 1);
+    }
 
-        if (_farmVisible)
-        {
-            var fp = Cards.FarmPanel(_s); fp.LayoutTransform = new ScaleTransform(ui, ui);
-            _farm.Content = fp;
-            _farm.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            // Left side, under the minimap: the right half is taken by the game's bag and equipment panels.
-            Canvas.SetLeft(_farm, 240 * ui);   // right of the game's streamer list
-            Canvas.SetTop(_farm, 250 * ui);
-            if (_farm.Opacity < 0.9) Fade(_farm, 1, 160);
-        }
-        else if (_farm.Opacity > 0) Fade(_farm, 0, 200);
+    private static Size? Fill(ContentControl host, FrameworkElement? view, double scale)
+    {
+        if (view == null) return null;   // the old picture stays in place while it fades out
+        view.LayoutTransform = new ScaleTransform(scale, scale);
+        host.Content = view;
+        host.Width = host.Height = double.NaN;
+        host.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return host.DesiredSize;
+    }
+
+    private static void Put(ContentControl host, System.Windows.Rect at, double opacity)
+    {
+        if (at.IsEmpty) { if (host.Opacity > 0) Fade(host, 0, 200); return; }
+        host.Width = at.Width; host.Height = at.Height;
+        Canvas.SetLeft(host, at.X); Canvas.SetTop(host, at.Y);
+        if (host.Opacity < 0.9) Fade(host, opacity, 180);
+    }
+
+    /// <summary>
+    /// For the self test and --renderui: lays everything out for a game of this size without opening a window, and returns
+    /// the finished surface with what is showing, bottom to top.
+    /// </summary>
+    internal (Canvas Root, List<(string Name, System.Windows.Rect At)> Shown) Preview(int width, int height, bool farm, bool expanded = false, HoverInfo? hover = null, string? toast = null)
+    {
+        _game = new Rect(0, 0, width, height);
+        _root.Width = width; _root.Height = height;
+        _farmVisible = farm; _pillExpanded = expanded;
+        RefreshPanels();
+        ShowHover(hover);
+        if (toast != null) Toast(toast);
+        _toastTimer.Stop(); _maskTick.Stop();
+        var names = new Dictionary<ContentControl, string> { [_list] = "list", [_farm] = "farm", [_pill] = "session", [_timer] = "timer", [_card] = "card", [_toast] = "toast" };
+        bool On(ContentControl c) => c == _card ? hover != null : c == _toast ? toast != null : c == _farm ? farm : c.Content != null;
+        foreach (var c in Layers) { c.BeginAnimation(OpacityProperty, null); c.Opacity = On(c) ? 1 : 0; }   // no fading in a still
+        Content = null;   // out of the window, so it can be drawn on its own
+        _root.Measure(new Size(width, height));
+        _root.Arrange(new System.Windows.Rect(0, 0, width, height));
+        _root.UpdateLayout();
+        var shown = Layers.Where(On).Select(c => (names[c], new System.Windows.Rect(Canvas.GetLeft(c), Canvas.GetTop(c), c.ActualWidth, c.ActualHeight))).ToList();
+        PublishMask();
+        return (_root, shown);
     }
 
     private static void Fade(UIElement e, double to, int ms = 150) =>
@@ -197,7 +222,7 @@ public sealed class OverlayWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
-        for (int i = 1; i <= 7; i++) Native.UnregisterHotKey(_hwnd, i);
+        for (int i = 1; i <= 8; i++) Native.UnregisterHotKey(_hwnd, i);
         base.OnClosed(e);
     }
 }

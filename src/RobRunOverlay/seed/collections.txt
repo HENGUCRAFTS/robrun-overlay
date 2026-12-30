@@ -1,5 +1,6 @@
 # Collection sets: set lists from metaforge.app/rob-run/collections (checked 2026-12-17).
 # The overlay adds or refreshes these by name on start; your own sets and active ticks stay.
+# Tier names as on the in-game city map: Basic, Uncommon, Special, Unique (one set of each at a time).
 
 [Unique · Nightfall Collectible Knife + SkyDragon Lighter] 500000
 Nightfall Collectible Knife
@@ -51,52 +52,52 @@ OPALINE Magazine
 AMINA Earrings
 Cosmetic Ampule
 
-[Rare · Deity Statue + Car Perfume] 150000
+[Special · Deity Statue + Car Perfume] 150000
 Deity Statue
 Car Perfume
 Racer Keychain
 
-[Rare · Professional Gun Cleaning Kit + Professional Gun Grease] 150000
+[Special · Professional Gun Cleaning Kit + Professional Gun Grease] 150000
 Professional Gun Cleaning Kit
 Professional Gun Grease
 Ballistic Chronograph
 
-[Rare · DIGITAL SOUL Comic Book + LACROCAS Perfume] 150000
+[Special · DIGITAL SOUL Comic Book + LACROCAS Perfume] 150000
 DIGITAL SOUL Comic Book
 LACROCAS Perfume
 Zipit Condoms
 
-[Rare · Deity Statue + Vial With Liquid] 150000
+[Special · Deity Statue + Vial With Liquid] 150000
 Deity Statue
 Vial With Liquid
 Glucometer
 
-[Rare · Cyber Collectible Knife + Standard Gunpowder Kit] 150000
+[Special · Cyber Collectible Knife + Standard Gunpowder Kit] 150000
 Cyber Collectible Knife
 Standard Gunpowder Kit
 Reinforced Carabiner
 
-[Rare · CollectiToy #3 Figure + Old Huba Cigars] 150000
+[Special · CollectiToy #3 Figure + Old Huba Cigars] 150000
 CollectiToy #3 Figure
 Old Huba Cigars
 Mystic Card Chronicles Deck
 
-[Rare · Steering Wheel + Dashcam] 150000
+[Special · Steering Wheel + Dashcam] 150000
 Steering Wheel
 Dashcam
 HUBRID Laptop
 
-[Rare · Eclipse Bottle + PENARAI Watch] 150000
+[Special · Eclipse Bottle + PENARAI Watch] 150000
 Eclipse Bottle
 PENARAI Watch
 REFIER Necklace
 
-[Rare · ZTX Console + DS MAX Headphones] 150000
+[Special · ZTX Console + DS MAX Headphones] 150000
 ZTX Console
 DS MAX Headphones
 MAFFI Ring
 
-[Rare · Old Pocket Bottle + Premium Multitool] 150000
+[Special · Old Pocket Bottle + Premium Multitool] 150000
 Old Pocket Bottle x4
 Premium Multitool
 RedOlive Lighter x2
@@ -107,7 +108,7 @@ Vial With Vaccine
 Ophthalmoscope
 Medications x10
 
-[Basic · Thermometer + Vial With Illegal Drug] 50000
+[Uncommon · Thermometer + Vial With Illegal Drug] 50000
 Thermometer
 Vial With Illegal Drug
 Burex Condoms
@@ -125,7 +126,7 @@ Car Headlight
 DW-04
 Car Parts x10
 
-[Basic · Cheap Car Stereo + Affordable Dashcam] 50000
+[Uncommon · Cheap Car Stereo + Affordable Dashcam] 50000
 Cheap Car Stereo
 Affordable Dashcam
 Hanging Dice
@@ -137,19 +138,19 @@ Severka Bottle
 Happy Forester Bottle
 Alcohol x10
 
-[Basic · Fine Wine Bottle + Diamond Breeze Bottle] 50000
+[Uncommon · Fine Wine Bottle + Diamond Breeze Bottle] 50000
 Fine Wine Bottle
 Diamond Breeze Bottle
 Omega Bottle
 Alcohol x10
 
-[Basic · Camping Stove + Snap-Snap Lighter] 50000
+[Uncommon · Camping Stove + Snap-Snap Lighter] 50000
 Camping Stove
 Snap-Snap Lighter
 Steel Carabiner
 Carabiner Set x10
 
-[Basic · Key-Ten-Do Console + MS MIC Headphones] 50000
+[Uncommon · Key-Ten-Do Console + MS MIC Headphones] 50000
 Key-Ten-Do Console
 MS MIC Headphones
 D-MAX Smartphone
@@ -161,7 +162,7 @@ Gun Grease
 Basic Gunpowder Kit
 Weapon Parts x10
 
-[Basic · Gyroscope + Modern Compass] 50000
+[Uncommon · Gyroscope + Modern Compass] 50000
 Gyroscope
 Modern Compass
 Imperial Collectible Knife
@@ -179,7 +180,7 @@ PEGIUET Watch
 CHIPARDI Necklace
 Costume Jewelry x10
 
-[Basic · MAFFI Earrings + ALON GIA Ring] 50000
+[Uncommon · MAFFI Earrings + ALON GIA Ring] 50000
 MAFFI Earrings
 ALON GIA Ring
 ALON GIA Necklace

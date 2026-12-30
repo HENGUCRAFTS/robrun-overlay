@@ -288,25 +288,27 @@ public sealed class Store
         return File.Exists(seed) ? ParseSets(File.ReadAllText(seed), Array.Empty<CollectionSet>()) : new();
     }
 
-    /// <summary>Seed sets are added or refreshed by name; your own sets and your active ticks stay.</summary>
+    /// <summary>Seed sets are added or refreshed by name; your own sets, your active ticks and your item counts stay.</summary>
     public static List<CollectionSet> MergeSets(List<CollectionSet> saved, List<CollectionSet> seed)
     {
         var outList = saved.ToList();
         foreach (var sd in seed)
         {
             var mine = outList.FirstOrDefault(x => string.Equals(x.Name, sd.Name, StringComparison.OrdinalIgnoreCase));
+            // Before 0.3.0 the tiers were called Basic and Rare: same set, new name.
+            if (mine == null && sd.Name.IndexOf(" · ") is > 0 and var cut
+                && outList.FirstOrDefault(x => (x.Name.StartsWith("Rare · ") || x.Name.StartsWith("Basic · ")) && x.Name.EndsWith(sd.Name[cut..], StringComparison.OrdinalIgnoreCase)) is { } old)
+            { old.Name = sd.Name; mine = old; }
             if (mine == null) outList.Add(sd);
-            else { mine.Items = sd.Items; mine.Payout = sd.Payout; mine.Tier = sd.Tier; }
+            else
+            {
+                var fresh = new CollectionSet { Items = sd.Items.Select(i => new SetItem { Name = i.Name, Qty = i.Qty }).ToList() };
+                fresh.KeepCounts(mine);
+                mine.Items = fresh.Items; mine.Payout = sd.Payout; mine.Tier = sd.Tier;
+            }
         }
+        foreach (var it in outList.SelectMany(x => x.Items)) it.Count(it.Have);   // a hand-edited file can hold anything
         return outList;
-    }
-
-    /// <summary>Has this item been seen in game (hovered at least once)?</summary>
-    public bool IsFound(string name)
-    {
-        string n = Norm(name);
-        if (n.Length == 0) return false;
-        return Items.Values.Any(i => i.Seen > 0 && (Norm(i.Name) == n || (n.Length > 5 && Levenshtein(Norm(i.Name), n) <= 1)));
     }
 
     public IEnumerable<(CollectionSet Set, SetItem Need)> SetsContaining(string itemName)
@@ -346,10 +348,12 @@ public sealed class Store
     ///   [Basic 1] 50000 *        (name, optional payout, * = active)
     ///   Black Pirate Bottle
     ///   Alcohol x10
+    /// Counts are not in the text: they are taken over from the previous sets, by set name and item name.
     /// </summary>
     public static List<CollectionSet> ParseSets(string text, IEnumerable<CollectionSet> previous)
     {
-        var prevActive = previous.Where(p => p.Active).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var prev = previous.ToList();
+        var prevActive = prev.Where(p => p.Active).Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var list = new List<CollectionSet>();
         CollectionSet? cur = null;
         foreach (var raw in text.Split('\n'))
@@ -370,6 +374,12 @@ public sealed class Store
             if (cur == null) continue;
             var q = Regex.Match(line, @"^(.*?)\s*[x×]\s*(\d+)$", RegexOptions.IgnoreCase);
             cur.Items.Add(q.Success ? new SetItem { Name = q.Groups[1].Value.Trim(), Qty = int.Parse(q.Groups[2].Value) } : new SetItem { Name = line });
+        }
+        foreach (var s in list)
+        {
+            var old = prev.FirstOrDefault(p => string.Equals(p.Name, s.Name, StringComparison.OrdinalIgnoreCase));
+            if (old != null) prev.Remove(old);   // two sets with one name each keep their own counts
+            s.KeepCounts(old);
         }
         return list;
     }

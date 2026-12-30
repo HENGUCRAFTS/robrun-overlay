@@ -20,6 +20,14 @@ public sealed class Settings
     public bool ShowSessionPill { get; set; } = true;
     public bool ShowHarvestTimer { get; set; } = true;
     public bool AutoHoverCard { get; set; } = true;
+    /// <summary>The collection shopping list on the HUD (Ctrl+Shift+L), and which tiers it shows.</summary>
+    public bool ShowCollections { get; set; }
+    public bool ShowTierUnique { get; set; } = true;
+    public bool ShowTierSpecial { get; set; } = true;
+    public bool ShowTierUncommon { get; set; } = true;
+    public bool ShowTierBasic { get; set; } = true;
+    /// <summary>Is this tier switched on for the HUD list? Tiers the game doesn't have (your own sets) always show.</summary>
+    public bool TierOn(string tier) => tier switch { "Unique" => ShowTierUnique, "Special" => ShowTierSpecial, "Uncommon" => ShowTierUncommon, "Basic" => ShowTierBasic, _ => true };
     /// <summary>Look for new versions and download them in the background (installed copies only).</summary>
     public bool AutoUpdate { get; set; } = true;
     /// <summary>Shows the detailed controls (grow minutes, bag prices, boost percents, per-table timings, screen words).</summary>
@@ -173,6 +181,20 @@ public sealed class SetItem
 {
     public string Name { get; set; } = "";
     public int Qty { get; set; } = 1;
+    /// <summary>How many the player has handed in or put aside for this set.</summary>
+    public int Have { get; set; }
+
+    // Methods, so they are not saved to collections.json.
+    public int Need() => Math.Max(1, Qty);
+    public bool Done() => Have >= Need();
+    /// <summary>Sets the count, kept between 0 and what the set asks for. True when it changed.</summary>
+    public bool Count(int have)
+    {
+        have = Math.Clamp(have, 0, Need());
+        if (have == Have) return false;
+        Have = have;
+        return true;
+    }
 }
 
 public sealed class CollectionSet
@@ -183,6 +205,28 @@ public sealed class CollectionSet
     public bool Active { get; set; }
     public List<SetItem> Items { get; set; } = new();
     public string Display => $"{(Active ? "★ " : "")}{Name}";
+
+    public int Have() => Items.Sum(i => Math.Clamp(i.Have, 0, i.Need()));
+    public int Need() => Items.Sum(i => i.Need());
+    public bool Complete() => Items.Count > 0 && Items.All(i => i.Done());
+    /// <summary>The tier for the game's own sets, the full name for sets the player typed in.</summary>
+    public string Label() => Tiers.Contains(Tier) ? Tier : Name;
+    /// <summary>The game's four tiers, best first.</summary>
+    public static readonly string[] Tiers = { "Unique", "Special", "Uncommon", "Basic" };
+    /// <summary>Sort key: Unique, Special, Uncommon, Basic, then the player's own sets.</summary>
+    public int TierOrder() => Array.IndexOf(Tiers, Tier) is var i && i >= 0 ? i : Tiers.Length;
+
+    /// <summary>Takes over the counts another version of this set had, item by item (by name), never more than is needed.</summary>
+    public void KeepCounts(CollectionSet? old)
+    {
+        var left = old?.Items.ToList() ?? new();
+        foreach (var it in Items)
+        {
+            var was = left.FirstOrDefault(o => string.Equals(o.Name.Trim(), it.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (was != null) left.Remove(was);
+            it.Count(was?.Have ?? it.Have);
+        }
+    }
 }
 
 public sealed class FarmTable

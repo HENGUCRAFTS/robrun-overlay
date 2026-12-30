@@ -21,6 +21,11 @@ public static class Theme
     public static readonly Brush Bad = Frozen(Color.FromRgb(0xFF, 0x6B, 0x5E));
     public static readonly Brush Gold = Frozen(Color.FromRgb(0xF2, 0xB6, 0x3A));
 
+    // Drawn over the game: near-solid, square, 1 px edges.
+    public static readonly Brush HudPanel = Frozen(Color.FromArgb(0xF0, 0x12, 0x14, 0x17));
+    public static readonly Brush HudEdge = Frozen(Color.FromArgb(0x4A, 0xFF, 0xFF, 0xFF));
+    public static readonly Brush OnLime = Frozen(Color.FromRgb(0x14, 0x18, 0x06));   // text on a solid lime block
+
     public static Color RarityColor(Rarity r) => r switch
     {
         Rarity.Common => Color.FromRgb(0xB0, 0xB4, 0xBA),
@@ -40,11 +45,11 @@ public static class Theme
         FontWeight = w ?? FontWeights.Normal, TextWrapping = TextWrapping.Wrap,
     };
 
-    public static Border Chip(string s, Color c, bool filled = false) => new()
+    public static Border Chip(string s, Color c, bool filled = false, bool square = false) => new()
     {
         Background = new SolidColorBrush(Color.FromArgb(filled ? (byte)0x55 : (byte)0x22, c.R, c.G, c.B)),
         BorderBrush = new SolidColorBrush(Color.FromArgb(0x88, c.R, c.G, c.B)),
-        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(3),
+        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(square ? 0 : 3),
         Padding = new Thickness(6, 1, 6, 2), Margin = new Thickness(0, 0, 4, 4),
         Child = new TextBlock { Text = s, FontSize = 11.5, FontFamily = Body, Foreground = new SolidColorBrush(Color.FromRgb((byte)((c.R + 255 * 2) / 3), (byte)((c.G + 255 * 2) / 3), (byte)((c.B + 255 * 2) / 3))) },
     };

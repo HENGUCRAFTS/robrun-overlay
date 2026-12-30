@@ -4,7 +4,6 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
 using RobRunOverlay.Core;
 
 namespace RobRunOverlay.Ui;
@@ -12,26 +11,55 @@ namespace RobRunOverlay.Ui;
 /// <summary>Builds the overlay's three surfaces. Pure functions of state, so the test mode can render them to PNG.</summary>
 public static class Cards
 {
-    private static Border Shell(UIElement content, Color accent, double width)
+    // Everything drawn over the game is square: a near-solid dark block, 1 px edges, one accent bar, no shadow.
+    // A side that sits against the screen edge has no line of its own, so nothing looks like a gap there.
+
+    /// <summary>A free-standing card (hover card): 1 px edge all round, a 3 px accent bar on top.</summary>
+    private static Border Shell(UIElement content, Color accent, double width) => new()
     {
-        return new Border
+        Width = width, Background = Theme.HudPanel, BorderBrush = Theme.HudEdge, BorderThickness = new Thickness(1), SnapsToDevicePixels = true,
+        Child = new DockPanel
         {
-            Width = width,
-            Background = Theme.Panel,
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Effect = new DropShadowEffect { BlurRadius = 18, ShadowDepth = 3, Opacity = 0.55, Color = Colors.Black },
-            Child = new DockPanel
+            Children =
             {
-                Children =
-                {
-                    Dock(new Border { Height = 3, CornerRadius = new CornerRadius(6, 6, 0, 0), Background = new LinearGradientBrush(accent, Color.FromArgb(0, accent.R, accent.G, accent.B), 0) }, System.Windows.Controls.Dock.Top),
-                    new Border { Padding = new Thickness(12, 9, 12, 11), Child = content },
-                },
+                Dock(new Border { Height = 3, Background = Theme.Frozen(accent) }, System.Windows.Controls.Dock.Top),
+                new Border { Padding = new Thickness(12, 9, 12, 11), Child = content },
             },
-        };
-    }
+        },
+    };
+
+    /// <summary>A panel flush to the left side of the screen: a 4 px accent bar on the screen edge, thin lines on the other sides.</summary>
+    internal static Border LeftPanel(UIElement content, Color accent, double width) => new()
+    {
+        Width = width, Background = Theme.HudPanel, BorderBrush = Theme.HudEdge, BorderThickness = new Thickness(0, 1, 1, 1), SnapsToDevicePixels = true,
+        Child = new DockPanel
+        {
+            Children =
+            {
+                Dock(new Border { Width = 4, Background = Theme.Frozen(accent) }, System.Windows.Controls.Dock.Left),
+                new Border { Padding = new Thickness(12, 9, 12, 10), Child = content },
+            },
+        },
+    };
+
+    /// <summary>A block of the bar in the top right corner: accent on the screen's top edge, lines only left and below.</summary>
+    private static Border TopBlock(UIElement content, Thickness padding, bool lit = false) => new()
+    {
+        Background = lit ? Theme.Lime : Theme.HudPanel, BorderBrush = lit ? Theme.Lime : Theme.HudEdge, BorderThickness = new Thickness(1, 0, 0, 1), SnapsToDevicePixels = true,
+        Child = new DockPanel
+        {
+            Children =
+            {
+                Dock(new Border { Height = TopAccent, Background = Theme.Lime }, System.Windows.Controls.Dock.Top),
+                new Border { Padding = padding, Child = content },
+            },
+        },
+    };
+
+    /// <summary>Height of the accent line on the top bar.</summary>
+    public const double TopAccent = 2;
+
+    private static Border Chip(string s, Color c, bool filled = false) => Theme.Chip(s, c, filled, square: true);
 
     private static T Dock<T>(T e, System.Windows.Controls.Dock d) where T : UIElement { DockPanel.SetDock(e, d); return e; }
 
@@ -78,19 +106,18 @@ public static class Cards
             p.Children.Add(raid);
         }
 
-        // Collections block: worth keeping, and how much of each set you have already found.
+        // Collections block: worth keeping, and how far along the sets you are collecting are.
         if (h.Sets.Count > 0)
         {
             p.Children.Add(Theme.Rule());
             p.Children.Add(Theme.T("COLLECTION ITEM  ·  KEEP IT", 11, Theme.Gold, w: FontWeights.SemiBold));
             foreach (var (set, need) in h.Sets.OrderByDescending(x => x.Set.Active).ThenByDescending(x => x.Set.Payout).Take(3))
             {
-                int found = set.Items.Count(i => s.IsFound(i.Name));
-                string q = need.Qty > 1 ? $"  ·  need ×{need.Qty}" : "";
+                string q = set.Active ? $"  ·  you have {need.Have}/{need.Need()}" : need.Qty > 1 ? $"  ·  need ×{need.Qty}" : "";
                 string pay = set.Payout > 0 ? $"{set.Tier} crate {Fmt.Money(set.Payout)}" : set.Name;
-                p.Children.Add(Theme.T($"{(set.Active ? "★ " : "")}{pay}  ·  {found}/{set.Items.Count} found{q}", 13, set.Active ? Theme.Gold : Theme.Text, w: FontWeights.SemiBold));
-                var rest = set.Items.Where(i => !string.Equals(i.Name, need.Name, StringComparison.OrdinalIgnoreCase))
-                                    .Select(i => (s.IsFound(i.Name) ? "✓ " : "○ ") + (i.Qty > 1 ? $"{i.Qty}× " : "") + i.Name);
+                p.Children.Add(Theme.T($"{(set.Active ? "★ " : "")}{pay}{q}", 13, set.Active ? Theme.Gold : Theme.Text, w: FontWeights.SemiBold));
+                var rest = set.Items.Where(i => i != need)
+                                    .Select(i => set.Active ? $"{(i.Done() ? "✓" : "○")} {i.Name} {i.Have}/{i.Need()}" : (i.Qty > 1 ? $"{i.Qty}× " : "") + i.Name);
                 p.Children.Add(Theme.T(string.Join("   ", rest), 11.5, Theme.Dim));
             }
             if (h.Sets.Count > 3) p.Children.Add(Theme.T($"+{h.Sets.Count - 3} more sets", 12, Theme.Faint));
@@ -127,7 +154,7 @@ public static class Cards
                     ? string.Join(" or ", all.Select(c => c.Building)) + " · " + lk.District
                     : string.Join(" or ", all.Select(c => c.Title));
                 p.Children.Add(Theme.T(places, 14, Theme.Text, display: true));
-                Contents(p, lk, it, brief: true);
+                Contents(p, lk, it, brief: true, square: true);
             }
             else
             {
@@ -145,7 +172,7 @@ public static class Cards
 
         p.Children.Add(Section($"{tier}  ·  OPENS {lk.Kind.ToUpperInvariant()}"));
         p.Children.Add(Theme.T(lk.Title, 14.5, Theme.Text, display: true));
-        Contents(p, lk, it, brief: false);
+        Contents(p, lk, it, brief: false, square: true);
 
         // The player's own notes, kept apart from the guide facts.
         if (lk.HasNotes)
@@ -165,11 +192,11 @@ public static class Cards
     public static FrameworkElement KeyFacts(LockInfo lk)
     {
         var p = new StackPanel();
-        Contents(p, lk, null, brief: false);
+        Contents(p, lk, null, brief: false, square: false);   // the normal window keeps its rounded chips
         return p;
     }
 
-    private static void Contents(StackPanel p, LockInfo lk, ItemInfo? it, bool brief)
+    private static void Contents(StackPanel p, LockInfo lk, ItemInfo? it, bool brief, bool square)
     {
         if (lk.IsSmallSafe())
         {
@@ -180,10 +207,10 @@ public static class Cards
 
         var bring = new WrapPanel();
         var keyRarity = lk.Rarity != Rarity.Unknown ? lk.Rarity : it?.Rarity ?? Rarity.Unknown;
-        bring.Children.Add(Theme.Chip(lk.KeyChip(), RarityColor(keyRarity), true));
-        if (lk.MiniDrills is int d && d > 0) bring.Children.Add(Theme.Chip(lk.BringList()[0], DrillColor, true));
+        bring.Children.Add(Theme.Chip(lk.KeyChip(), RarityColor(keyRarity), true, square));
+        if (lk.MiniDrills is int d && d > 0) bring.Children.Add(Theme.Chip(lk.BringList()[0], DrillColor, true, square));
         foreach (var b in lk.BringList().Skip(lk.MiniDrills > 0 ? 1 : 0))
-            bring.Children.Add(Theme.Chip(b, b.Contains("USB") ? UsbColor : ToolColor, true));
+            bring.Children.Add(Theme.Chip(b, b.Contains("USB") ? UsbColor : ToolColor, true, square));
         p.Children.Add(Labeled("BRING", bring, 7));
 
         var small = new List<string>();
@@ -238,16 +265,16 @@ public static class Cards
         var chips = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
         var warn = Color.FromRgb(0xFF, 0x9F, 0x43);
         var ok = Color.FromRgb(0x7D, 0xE0, 0x6A);
-        if (lk.Drills is int d) chips.Children.Add(Theme.Chip(d == 0 ? "No drill" : $"{d} drill{(d == 1 ? "" : "s")}", warn, true));
-        if (lk.UsbStation == true) chips.Children.Add(Theme.Chip("USB flashing station", Color.FromRgb(0x4D, 0xA6, 0xFF), true));
-        if (lk.WeedPlants == true) chips.Children.Add(Theme.Chip("Weed plants", ok));
-        if (lk.Medical == true) chips.Children.Add(Theme.Chip("Medical crates", Color.FromRgb(0xFF, 0x6B, 0x8B)));
-        if (lk.Jewelry == true) chips.Children.Add(Theme.Chip("Jewelry", Color.FromRgb(0xF7, 0xB2, 0x2E)));
-        if (lk.Electronics == true) chips.Children.Add(Theme.Chip("Electronics", Color.FromRgb(0x4D, 0xD0, 0xE1)));
-        if (lk.Weapons == true) chips.Children.Add(Theme.Chip("Weapons", Color.FromRgb(0xC8, 0xC8, 0xC8)));
-        if (lk.Cash == true) chips.Children.Add(Theme.Chip("Cash", ok));
-        if (lk.Art == true) chips.Children.Add(Theme.Chip("Art", Color.FromRgb(0xB9, 0x6B, 0xFF)));
-        if (lk.Cameras is int c && c > 0) chips.Children.Add(Theme.Chip($"{c} camera{(c == 1 ? "" : "s")}", Color.FromRgb(0xFF, 0x6B, 0x5E)));
+        if (lk.Drills is int d) chips.Children.Add(Chip(d == 0 ? "No drill" : $"{d} drill{(d == 1 ? "" : "s")}", warn, true));
+        if (lk.UsbStation == true) chips.Children.Add(Chip("USB flashing station", Color.FromRgb(0x4D, 0xA6, 0xFF), true));
+        if (lk.WeedPlants == true) chips.Children.Add(Chip("Weed plants", ok));
+        if (lk.Medical == true) chips.Children.Add(Chip("Medical crates", Color.FromRgb(0xFF, 0x6B, 0x8B)));
+        if (lk.Jewelry == true) chips.Children.Add(Chip("Jewelry", Color.FromRgb(0xF7, 0xB2, 0x2E)));
+        if (lk.Electronics == true) chips.Children.Add(Chip("Electronics", Color.FromRgb(0x4D, 0xD0, 0xE1)));
+        if (lk.Weapons == true) chips.Children.Add(Chip("Weapons", Color.FromRgb(0xC8, 0xC8, 0xC8)));
+        if (lk.Cash == true) chips.Children.Add(Chip("Cash", ok));
+        if (lk.Art == true) chips.Children.Add(Chip("Art", Color.FromRgb(0xB9, 0x6B, 0xFF)));
+        if (lk.Cameras is int c && c > 0) chips.Children.Add(Chip($"{c} camera{(c == 1 ? "" : "s")}", Color.FromRgb(0xFF, 0x6B, 0x5E)));
         return chips;
     }
 
@@ -283,10 +310,10 @@ public static class Cards
     };
 
     /// <summary>"SESSION 1h 14m": a small grey label and a value, centred on one line, as in the session pill.</summary>
-    private static StackPanel PillPair(string label, string value, Brush vb)
+    private static StackPanel PillPair(string label, string value, Brush vb, Brush? lb = null)
     {
         var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var l = CapCentred(label, 10.5, Theme.Body, FontWeights.SemiBold, Theme.Faint, PillLabelNudge);
+        var l = CapCentred(label, 10.5, Theme.Body, FontWeights.SemiBold, lb ?? Theme.Dim, PillLabelNudge);
         l.Margin = new Thickness(0, 0, 5, 0);
         sp.Children.Add(l);
         sp.Children.Add(CapCentred(value, 13.5, Theme.Display, FontWeights.Normal, vb, PillValueNudge));
@@ -331,14 +358,9 @@ public static class Cards
             else root.Children.Add(Theme.T("No sales yet. Runs appear when you complete a fence deal.", 11.5, Theme.Faint));
         }
 
-        return new Border
-        {
-            Background = Theme.PanelSoft, CornerRadius = new CornerRadius(expanded ? 8 : 14),
-            BorderBrush = new SolidColorBrush(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
-            Padding = expanded ? new Thickness(12, PillPadTop, 12, 8) : PillPadding, Child = root,
-            Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.45 },
-            MinWidth = expanded ? 300 : 0,
-        };
+        var block = TopBlock(root, expanded ? new Thickness(12, PillPadTop, 12, 9) : PillPadding);
+        if (expanded) block.MinWidth = 300;
+        return block;
     }
 
     public static TimeSpan? WipeIn(Settings st)
@@ -366,70 +388,117 @@ public static class Cards
     {
         if (FarmNextReady(s) is not { } left) return null;
         bool ready = left <= TimeSpan.Zero;
-        var row = PillPair("HARVEST", ready ? "READY" : Fmt.Span(left), ready ? Theme.Lime : Theme.Text);
-        return new Border
-        {
-            Background = Theme.PanelSoft, CornerRadius = new CornerRadius(14),
-            BorderBrush = new SolidColorBrush(ready ? Color.FromArgb(0x90, 0xD4, 0xF5, 0x3C) : Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF)), BorderThickness = new Thickness(1),
-            Padding = PillPadding, Child = row,
-            Effect = new DropShadowEffect { BlurRadius = 12, ShadowDepth = 2, Opacity = 0.45 },
-        };
+        // Ready: the whole block turns lime, like the game's own action buttons.
+        return ready ? TopBlock(PillPair("HARVEST", "READY", Theme.OnLime, Theme.OnLime), PillPadding, lit: true)
+                     : TopBlock(PillPair("HARVEST", Fmt.Span(left), Theme.Text), PillPadding);
     }
 
     public static FrameworkElement FarmPanel(Store s)
     {
         var f = s.Farm; var now = DateTime.Now;
+        bool adv = s.Settings.AdvancedMode;
+        double width = adv ? 312 : 276;
         var p = new StackPanel();
-        p.Children.Add(Theme.T("WEED FARM", 17, Theme.Lime, display: true));
-        p.Children.Add(Theme.Rule());
+        p.Children.Add(Theme.T("WEED FARM", 16, Theme.Lime, display: true));
 
         var planted = f.Tables.Where(t => t.Planted > 0).ToList();
         if (planted.Count == 0)
         {
-            p.Children.Add(Theme.T("Set up your tables in Ctrl+Shift+O → Weed farm, or open each grow table.", 12.5, Theme.Text));
-            return Shell(p, FarmAccent, 300);
+            var setup = Theme.T("Set up your tables in Ctrl+Shift+O → Weed farm, or open each grow table.", 12.5, Theme.Text);
+            setup.Margin = new Thickness(0, 5, 0, 0);
+            p.Children.Add(setup);
+            return LeftPanel(p, FarmAccent, width);
         }
 
+        // The one thing to see at a glance.
         var next = FarmNextReady(s);
-        bool readyNow = next is { } n0 && n0 <= TimeSpan.Zero;
-        p.Children.Add(Theme.T("NEXT HARVEST", 10.5, Theme.Faint, w: FontWeights.SemiBold));
-        p.Children.Add(Theme.T(next is { } n ? (readyNow ? "READY" : Fmt.Span(n)) : "not timed", 24, readyNow ? Theme.Lime : next == null ? Theme.Dim : Theme.Text, display: true));
+        if (next is { } n0 && n0 <= TimeSpan.Zero)
+        {
+            var t = CapCentred("HARVEST READY", 21, Theme.Display, FontWeights.Normal, Theme.OnLime);
+            t.HorizontalAlignment = HorizontalAlignment.Center;
+            p.Children.Add(new Border { Background = Theme.Lime, Height = 36, Margin = new Thickness(0, 7, 0, 0), Child = t });
+        }
+        else
+        {
+            var label = Theme.T("NEXT HARVEST", 10.5, Theme.Dim, w: FontWeights.SemiBold); label.Margin = new Thickness(0, 6, 0, 0);
+            p.Children.Add(label);
+            var big = Theme.T(next is { } n ? Fmt.Span(n) : "not timed", 32, next == null ? Theme.Dim : Theme.Text, display: true); big.Margin = new Thickness(0, -3, 0, -3);
+            p.Children.Add(big);
+        }
+
+        p.Children.Add(Theme.Rule());
+        foreach (var t in planted) p.Children.Add(TableRow(f, t, now, adv));
+        p.Children.Add(Theme.Rule());
+
         var (perHour, perCycle) = FarmIncome(s);
-        bool adv = s.Settings.AdvancedMode;
-        if (adv) p.Children.Add(Theme.KeyValue("Per hour", "≈ " + Fmt.Money((long)perHour), Theme.Good));
         p.Children.Add(Theme.KeyValue("Per harvest", "≈ " + Fmt.Money((long)perCycle), Theme.Gold));
-        p.Children.Add(Theme.Rule());
-        if (!adv)
+        if (adv) p.Children.Add(Theme.KeyValue("Per hour", "≈ " + Fmt.Money((long)perHour), Theme.Good));
+        // The timer starts by itself when you harvest; only say something while a table has no time yet.
+        if (FarmTimer.AnyUntimed(f))
         {
-            p.Children.Add(Theme.T(FarmTimer.AnyUntimed(f) ? "Harvested? Ctrl+Shift+F starts the timer." : "After a harvest: Ctrl+Shift+F", 12, Theme.Faint));
-            return Shell(p, FarmAccent, 260);
+            var hint = Theme.T("Not timed yet? Harvest, or press Ctrl+Shift+F.", 11.5, Theme.Dim); hint.Margin = new Thickness(0, 5, 0, 0);
+            p.Children.Add(hint);
         }
+        return LeftPanel(p, FarmAccent, width);
+    }
 
-        int g = planted.Sum(t => t.Slots.Count(r => r == Rarity.Uncommon)), pu = planted.Sum(t => t.Slots.Count(r => r == Rarity.Epic)), y = planted.Sum(t => t.Slots.Count(r => r == Rarity.Legendary));
-        var mix = new WrapPanel { Margin = new Thickness(0, 2, 0, 4) };
-        mix.Children.Add(Theme.Chip($"{g} green", Theme.RarityColor(Rarity.Uncommon)));
-        mix.Children.Add(Theme.Chip($"{pu} purple", Theme.RarityColor(Rarity.Epic)));
-        mix.Children.Add(Theme.Chip($"{y} yellow", Theme.RarityColor(Rarity.Legendary)));
-        p.Children.Add(mix);
+    /// <summary>"Table 1  [][][][][][]  1h 05m": name, the six slots as squares in their colours, time left.</summary>
+    private static Grid TableRow(FarmState f, FarmTable t, DateTime now, bool adv)
+    {
+        var ra = FarmTimer.IsTimed(t) ? FarmTimer.ReadyAt(f, t) : null;
+        bool ready = ra is DateTime r0 && r0 <= now;
+        var g = new Grid { Margin = new Thickness(0, 2, 0, 2) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(50) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition());
+        void Put(int col, UIElement e) { Grid.SetColumn(e, col); g.Children.Add(e); }
 
-        foreach (var t in planted)
+        var name = CapCentred(t.Name, 12.5, Theme.Body, FontWeights.Normal, Theme.Text);
+        name.TextTrimming = TextTrimming.CharacterEllipsis; name.Margin = new Thickness(0, 0, 4, 0);
+        Put(0, name);
+        var tiles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var r in t.Slots) tiles.Children.Add(PlantTile(r));
+        Put(1, tiles);
+
+        string eta = ra is DateTime at ? (ready ? "READY" : Fmt.Span(at - now)) : "not timed";
+        var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+        if (adv && t.SpeedBonus > 0)
         {
-            var ra = FarmTimer.IsTimed(t) ? FarmTimer.ReadyAt(f, t) : null;
-            bool ready = ra is DateTime r0 && r0 <= now;
-            string eta = ra is DateTime r ? (ready ? "READY" : "ready in " + FarmTimer.Short(r - now)) : "not timed";
-            string boost = t.SpeedBonus > 0 ? $"  ·  +{t.SpeedBonus * 100:0}%" : "";
-            p.Children.Add(Theme.KeyValue($"{t.Name}  ·  {t.Planted} plant{(t.Planted == 1 ? "" : "s")}{boost}", eta, ready ? Theme.Lime : ra == null ? Theme.Faint : Theme.Dim));
+            var boost = CapCentred($"+{t.SpeedBonus * 100:0}%", 11, Theme.Body, FontWeights.Normal, Theme.Dim); boost.Margin = new Thickness(0, 0, 7, 0);
+            right.Children.Add(boost);
         }
+        right.Children.Add(ra == null ? CapCentred(eta, 11.5, Theme.Body, FontWeights.Normal, Theme.Dim)
+                                      : CapCentred(eta, 14, Theme.Display, FontWeights.Normal, ready ? Theme.Lime : Theme.Text));
+        Put(2, right);
+        return g;
+    }
 
-        p.Children.Add(Theme.Rule());
-        p.Children.Add(Theme.T(FarmTimer.AnyUntimed(f) ? "Harvested? Ctrl+Shift+F starts the timer." : "After a harvest: Ctrl+Shift+F", 12, Theme.Faint));
-        return Shell(p, FarmAccent, 300);
+    /// <summary>One slot: the plant's picture on its rarity colour as in the game's grid, a plain coloured square without one, a dark hole when empty.</summary>
+    private static Border PlantTile(Rarity r)
+    {
+        const double Size = 22;
+        var b = new Border { Width = Size, Height = Size, Margin = new Thickness(0, 0, 2, 0) };
+        if (r == Rarity.Unknown) { b.BorderThickness = new Thickness(1); b.BorderBrush = Theme.Line; return b; }
+        var c = Theme.RarityColor(r);
+        if (Icons.Get("plant-" + r) is not { } img) { b.Background = Theme.Frozen(c); return b; }
+        Color Shade(double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
+        b.Background = new LinearGradientBrush(Shade(0.35), Shade(0.75), 90);
+        var pic = new Image { Source = img, Stretch = Stretch.Uniform };
+        RenderOptions.SetBitmapScalingMode(pic, BitmapScalingMode.HighQuality);
+        b.Child = pic;
+        return b;
     }
 
     public static FrameworkElement ToastView(string text) => new Border
     {
-        Background = Theme.Panel, CornerRadius = new CornerRadius(14), Padding = new Thickness(14, 6, 14, 7),
-        BorderBrush = Theme.Lime, BorderThickness = new Thickness(1),
-        Child = new TextBlock { Text = text, Foreground = Theme.Text, FontSize = 13.5, FontFamily = Theme.Display },
+        Background = Theme.HudPanel, BorderBrush = Theme.HudEdge, BorderThickness = new Thickness(1), SnapsToDevicePixels = true,
+        Child = new DockPanel
+        {
+            Children =
+            {
+                Dock(new Border { Width = 4, Background = Theme.Lime }, System.Windows.Controls.Dock.Left),
+                new Border { Padding = new Thickness(12, 6, 14, 6), Child = CapCentred(text, 14, Theme.Display, FontWeights.Normal, Theme.Text) },
+            },
+        },
     };
 }

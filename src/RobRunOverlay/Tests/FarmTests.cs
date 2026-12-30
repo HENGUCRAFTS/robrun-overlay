@@ -91,6 +91,21 @@ internal static class FarmTests
             check("harvest seen: bar read", Math.Abs(fill - 0.6) < 0.04, fill.ToString("0.00"));
         }
 
+        // One message for a visit, 8 seconds after its last harvest, with the count.
+        {
+            var before = s.Farm.Tables.ToList();
+            s.Farm.Tables.Clear(); s.Farm.Tables.Add(Table("Table 1", G)); s.Farm.Tables.Add(Table("Table 2", P));
+            var e = new Engine(s, new Ocr());
+            var said = new List<string>(); e.Toast += said.Add;
+            e.OnHarvestSeen(t0); e.TellHarvest(t0.AddSeconds(6)); int early = said.Count;
+            e.OnHarvestSeen(t0.AddSeconds(7)); e.TellHarvest(t0.AddSeconds(9)); e.TellHarvest(t0.AddSeconds(14.5)); int waiting = said.Count;
+            e.TellHarvest(t0.AddSeconds(15.1)); e.TellHarvest(t0.AddSeconds(16)); e.TellHarvest(t0.AddSeconds(60));
+            check("harvest seen: one message, 8 s after the last harvest, with the count", early == 0 && waiting == 0 && said.Count == 1 && said[0].StartsWith("2 tables harvested, timer started · next ready in "), string.Join(" | ", said));
+            e.OnHarvestSeen(t0.AddMinutes(70)); e.TellHarvest(t0.AddMinutes(70).AddSeconds(9));
+            check("harvest seen: the next visit counts from one again", said.Count == 2 && said[1].StartsWith("1 table harvested, "), string.Join(" | ", said));
+            s.Farm.Tables.Clear(); s.Farm.Tables.AddRange(before);
+        }
+
         // Which tables a noticed harvest restarts: the due ones, not the ones still growing.
         {
             var f = new FarmState { Version = 3, GrowMinutes = 60 };

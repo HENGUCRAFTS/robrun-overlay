@@ -40,6 +40,11 @@ internal static class UiRender
             File.WriteAllText(Path.Combine(outDir, "pills.txt"), report.ToString());
             Console.Write(report);
 
+            // hud=shot.png: the whole overlay laid over a screenshot of the game, at that size (size=1920x1080 for another).
+            if (args.Contains("icons") && Tests.EditorTests.TestData() is string td) Tests.EditorTests.CaptureFromTestData(td);
+            foreach (var a in args.Where(a => a.StartsWith("hud="))) Hud(s, a[4..], args.FirstOrDefault(x => x.StartsWith("size=")), outDir);
+            if (args.Contains("hudonly")) return 0;
+
             var ocr = new Ocr();
             var engine = new Engine(s, ocr);
             // updates=folder: show the update row as an installed copy sees it when that folder holds a newer release.
@@ -80,6 +85,46 @@ internal static class UiRender
         for (int i = 0; i < 6; i++) FarmEdit.Plant(t, i, i < 4 ? Rarity.Uncommon : Rarity.Epic, now.AddMinutes(-20));
         var t2 = FarmEdit.AddTable(f)!;
         for (int i = 0; i < 6; i++) FarmEdit.Plant(t2, i, Rarity.Legendary, now.AddMinutes(-200));
+        // One set of each tier, as in the game.
+        foreach (var n in new[] { "High-precision Stove", "DIGITAL SOUL", "Fine Wine", "Vial With Supplements" }) s.Sets.First(x => x.Name.Contains(n)).Active = true;
+        s.Sets.First(x => x.Name.Contains("Fine Wine")).Items[3].Count(4);
+        s.Sets.First(x => x.Name.Contains("DIGITAL SOUL")).Items[1].Count(1);
+    }
+
+    /// <summary>hud-NAME.png (bar, countdown, farm panel, list, a message, an item's card) and hud-NAME-open.png (opened session, detailed farm panel).</summary>
+    private static void Hud(Store s, string shot, string? size, string outDir)
+    {
+        int w = 1920, h = 1080;
+        if (size != null) { var n = size[5..].Split('x').Select(int.Parse).ToArray(); (w, h) = (n[0], n[1]); }
+        var bg = new BitmapImage(); bg.BeginInit(); bg.CacheOption = BitmapCacheOption.OnLoad; bg.UriSource = new Uri(Path.GetFullPath(shot)); bg.EndInit();
+        s.Settings.ShowCollections = true;
+        void Draw(string name, bool expanded, HoverInfo? hover, string? toast)
+        {
+            var (root, _) = new OverlayWindow(s).Preview(w, h, true, expanded, hover, toast);
+            Mask.Rects = Array.Empty<System.Drawing.Rectangle>();
+            root.Background = new ImageBrush(bg) { Stretch = Stretch.UniformToFill };
+            root.InvalidateVisual(); root.UpdateLayout();
+            Save(root, w, h, Path.Combine(outDir, name + ".png"));
+        }
+        double k = h / 1080.0;
+        var item = new ItemInfo { Name = "Severka Bottle", Rarity = Rarity.Epic, Price = 3_400, Seen = 4, W = 1, H = 2, FoundIn = { ["LIQUOR CABINET"] = 4 } };
+        s.Items[item.Name] = item;
+        var box = new System.Drawing.Rectangle((int)(980 * k), (int)(420 * k), (int)(352 * k), (int)(178 * k));
+        var tip = new Tooltip(item.Name, "A bottle of vodka.", item.Price, item.Rarity, box, null, System.Drawing.Rectangle.Empty);
+        string name = "hud-" + Path.GetFileNameWithoutExtension(shot);
+        Draw(name, false, new HoverInfo(tip, item, null, s.SetsContaining(item.Name).ToList(), 0, 0), "Farm timer restarted");
+        // Second picture: nothing ready yet, a third table without a time, details on.
+        var f = s.Farm; var now = DateTime.Now; bool adv = s.Settings.AdvancedMode;
+        foreach (var t in f.Tables) for (int i = 0; i < 6; i++) if (t.PlantedAt[i] != null) t.PlantedAt[i] = now.AddMinutes(-20 - 7 * f.Tables.IndexOf(t));
+        if (f.Tables.Count == 2)
+        {
+            var t3 = FarmEdit.AddTable(f)!;
+            for (int i = 0; i < 4; i++) { FarmEdit.Plant(t3, i, Rarity.Epic, now); t3.PlantedAt[i] = null; }
+            FarmTimer.SetBoost(f.Tables[0], 1, Rarity.Uncommon); FarmTimer.SetBoost(f.Tables[0], 2, Rarity.Uncommon);
+        }
+        s.Settings.AdvancedMode = true;
+        Draw(name + "-open", true, null, null);
+        s.Settings.AdvancedMode = adv;
     }
 
     private static void Pills(Store s, string outDir, StringBuilder report)
@@ -124,7 +169,8 @@ internal static class UiRender
         var px = new byte[W * H * 4];
         rtb.CopyPixels(px, W * 4, 0);
         var box = pill.TransformToAncestor(host).TransformBounds(new Rect(pill.RenderSize));
-        int x0 = (int)box.Left + 28, x1 = (int)box.Right - 28, y0 = (int)box.Top + 12, y1 = (int)box.Bottom - 12;   // clear of the rounded border
+        // Clear of the edges and the accent bars.
+        int x0 = (int)box.Left + 28, x1 = (int)box.Right - 28, y0 = (int)box.Top + 12, y1 = (int)box.Bottom - 8;
         int top = int.MaxValue, bottom = -1, left = int.MaxValue, right = -1;
         for (int y = y0; y < y1; y++)
             for (int x = x0; x < x1; x++)

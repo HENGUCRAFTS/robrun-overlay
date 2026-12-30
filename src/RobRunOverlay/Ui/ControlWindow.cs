@@ -194,6 +194,7 @@ public sealed class ControlWindow : Window
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+O", "Open this window"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+H", "Hide or show the overlay"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+F", "Restart the farm timer by hand, if it missed a harvest"));
+        keys.Children.Add(Kit.Hotkey("Ctrl+Shift+L", "Show or hide the collection list"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+S", "Open up the session pill"));
         keys.Children.Add(Adv(Kit.Hotkey("Ctrl+Shift+G", "Pin the farm panel")));
         keys.Children.Add(Adv(Kit.Hotkey("Ctrl+Shift+T", "Hide or show the harvest timer")));
@@ -549,62 +550,107 @@ public sealed class ControlWindow : Window
         _farmEditor = new FarmEditor(_s);
         _farmEditor.SetAdvanced(Advanced);
         p.Children.Add(_farmEditor);
-        return Scroll(p, 1120);
+        // Uses the whole width up to a point, so the tables can be as big as the window allows.
+        var fill = new Grid { Margin = new Thickness(36, 30, 36, 30) };
+        fill.ColumnDefinitions.Add(new ColumnDefinition { MaxWidth = 1060 });
+        fill.Children.Add(p);
+        var sv = new ScrollViewer { Content = fill, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
+        _farmEditor.StickTo(sv);
+        return sv;
     }
 
     // ------------------------------------------------------------ collections
 
     private UIElement CollectionsPage()
     {
-        var p = Page("Collections", "Switch on the sets you're collecting. Their items light up gold when you hover them in game.");
-        // Two columns, each row as tall as its own cards (UniformGrid would make every row the tallest).
-        var sets = new Grid { Margin = new Thickness(-5, 0, -5, 0) };
-        sets.ColumnDefinitions.Add(new ColumnDefinition()); sets.ColumnDefinitions.Add(new ColumnDefinition());
-        void Place(UIElement e, bool wide = false)
+        var st = _s.Settings;
+        var p = Page("Collections", "Switch on the sets you're collecting and count what you have. The game list shows what's still missing.");
+        void Changed() { _s.NotifyChanged(); _refreshOverlay(); }
+
+        // What the list in game shows.
+        Toggle Sw(bool on, Action<bool> set) { var t = new Toggle(on); t.Toggled += v => { set(v); Changed(); }; return t; }
+        var show = Sw(st.ShowCollections, v => st.ShowCollections = v);
+        string Pays(string tier) => _s.Sets.FirstOrDefault(x => x.Tier == tier) is { Payout: > 0 } x ? $"Sets that pay {Fmt.Money(x.Payout)}." : "";
+        p.Children.Add(Kit.Group(
+            Kit.Row("Show the list in game", NoBreak("What you still need, on the left side of the screen. Ctrl+Shift+L turns it on and off."), show),
+            Kit.Row("Unique", Pays("Unique"), Sw(st.ShowTierUnique, v => st.ShowTierUnique = v)),
+            Kit.Row("Special", Pays("Special"), Sw(st.ShowTierSpecial, v => st.ShowTierSpecial = v)),
+            Kit.Row("Uncommon", Pays("Uncommon"), Sw(st.ShowTierUncommon, v => st.ShowTierUncommon = v)),
+            Kit.Row("Basic", Pays("Basic"), Sw(st.ShowTierBasic, v => st.ShowTierBasic = v))));
+
+        var sets = new StackPanel();
+        Action syncEditor = () => { };
+        // One card per set. It redraws in place, so nothing jumps while you click; the order is set when the page opens.
+        FrameworkElement SetCard(CollectionSet set)
         {
-            int n = sets.Children.Count;
-            if (wide || n % 2 == 0) sets.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow(e, sets.RowDefinitions.Count - 1); Grid.SetColumn(e, wide ? 0 : n % 2);
-            if (wide) Grid.SetColumnSpan(e, 2);
-            sets.Children.Add(e);
+            var host = new ContentControl { Focusable = false };
+            void Draw()
+            {
+                var tg = new Toggle(set.Active) { ToolTip = "Collecting this set" };
+                tg.Toggled += on => { set.Active = on; Changed(); syncEditor(); Draw(); };
+                tg.Margin = new Thickness(12, 0, 0, 0);
+                var head = new DockPanel();
+                DockPanel.SetDock(tg, Dock.Right); head.Children.Add(tg);
+                var body = new StackPanel();
+                body.Children.Add(head);
+                if (!set.Active)
+                {
+                    string names = string.Join(", ", set.Items.Select(i => i.Qty > 1 ? $"{i.Name}\u00A0×{i.Qty}" : i.Name));
+                    var what = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                    if (set.Label() != set.Tier) what.Children.Add(new TextBlock { Text = set.Name, FontSize = 14.5, FontFamily = Theme.Display, Foreground = Theme.Text });
+                    what.Children.Add(new TextBlock { Text = names, FontSize = 13, Foreground = Theme.Dim, TextWrapping = TextWrapping.Wrap });
+                    if (set.Have() > 0) what.Children.Add(new TextBlock { Text = $"{set.Have()} of {set.Need()} counted", FontSize = 12, Foreground = Theme.Lime, Margin = new Thickness(0, 2, 0, 0) });
+                    head.Children.Add(what);
+                    host.Content = Kit.Card(body, new Thickness(16, 10, 14, 10), new Thickness(5, 0, 5, 10));
+                    return;
+                }
+
+                var reset = Kit.Button("Reset", () => { foreach (var i in set.Items) i.Count(0); Changed(); Draw(); }, tip: "Handed it in? Start this set again from zero");
+                reset.Padding = new Thickness(11, 3, 11, 4); reset.Margin = new Thickness(0); ((TextBlock)reset.Child).FontSize = 12.5; reset.VerticalAlignment = VerticalAlignment.Center;
+                DockPanel.SetDock(reset, Dock.Right); head.Children.Add(reset);
+                var title = Kit.Line(new TextBlock { Text = set.Label(), FontSize = 15.5, FontFamily = Theme.Display, Foreground = Theme.Frozen(CollectionCard.TierColor(set.Tier)), TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 230 });
+                if (set.Payout > 0) title.Children.Add(new TextBlock { Text = "  " + Fmt.Money(set.Payout), FontSize = 15.5, FontFamily = Theme.Display, Foreground = Theme.Gold });
+                title.VerticalAlignment = VerticalAlignment.Center;
+                head.Children.Add(title);
+                var prog = new ContentControl { Focusable = false, Margin = new Thickness(0, 7, 0, 6) };
+                body.Children.Add(prog);
+                void Progress()
+                {
+                    int have = set.Have(), need = set.Need();
+                    bool all = set.Complete();
+                    prog.Content = Kit.Line(Kit.Bar(need == 0 ? 0 : have / (double)need, all ? Theme.Good : Theme.Lime, 140),
+                        new TextBlock { Text = all ? "Complete" : $"{have} of {need}", FontSize = 12, Foreground = all ? Theme.Good : Theme.Dim, Margin = new Thickness(10, 0, 0, 0) });
+                    reset.Visibility = have > 0 ? Visibility.Visible : Visibility.Hidden;
+                }
+                foreach (var it in set.Items) body.Children.Add(CountRow(it, () => { Changed(); Progress(); }));
+                Progress();
+                host.Content = Kit.Card(body, new Thickness(16, 12, 14, 10), new Thickness(5, 0, 5, 10));
+            }
+            Draw();
+            return host;
         }
         void Fill()
         {
-            sets.Children.Clear(); sets.RowDefinitions.Clear();
-            // Sets you're collecting first, then the closest to done.
-            foreach (var set in _s.Sets.OrderByDescending(x => x.Active).ThenByDescending(x => x.Items.Count(i => _s.IsFound(i.Name)) / (double)Math.Max(1, x.Items.Count)))
+            sets.Children.Clear();
+            foreach (var tier in _s.Sets.GroupBy(x => x.TierOrder()).OrderBy(g => g.Key))
             {
-                int found = set.Items.Count(i => _s.IsFound(i.Name));
-                var head = new Grid();
-                head.ColumnDefinitions.Add(new ColumnDefinition());
-                head.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-                var left = new StackPanel();
-                var name = Kit.Line(new TextBlock { Text = set.Tier.Length > 0 ? set.Tier : set.Name, FontSize = 15.5, FontFamily = Theme.Display, Foreground = Theme.Text });
-                if (set.Payout > 0) name.Children.Add(new TextBlock { Text = "  " + Fmt.Money(set.Payout), FontSize = 15.5, FontFamily = Theme.Display, Foreground = Theme.Gold });
-                left.Children.Add(name);
-                var prog = Kit.Line(Kit.Bar(set.Items.Count == 0 ? 0 : found / (double)set.Items.Count, found == set.Items.Count ? Theme.Good : Theme.Lime, 140),
-                    new TextBlock { Text = $"{found} of {set.Items.Count} found", FontSize = 12, Foreground = Theme.Dim, Margin = new Thickness(10, 0, 0, 0) });
-                prog.Margin = new Thickness(0, 6, 0, 0);
-                left.Children.Add(prog);
-                head.Children.Add(left);
-                var tg = new Toggle(set.Active) { ToolTip = "Collecting this set" };
-                tg.Toggled += on => { set.Active = on; _s.NotifyChanged(); };
-                tg.Margin = new Thickness(12, 0, 0, 0); tg.VerticalAlignment = VerticalAlignment.Top;
-                Grid.SetColumn(tg, 1); head.Children.Add(tg);
-                var body = new StackPanel();
-                body.Children.Add(head);
-                var items = new WrapPanel { Margin = new Thickness(0, 10, 0, 0) };
-                foreach (var it in set.Items)
+                sets.Children.Add(Kit.Section(tier.Key < CollectionSet.Tiers.Length ? CollectionSet.Tiers[tier.Key] : "Your own sets"));
+                // Two columns that fill up on their own, so a tall card leaves no hole beside it.
+                var cols = new UniformGrid { Columns = 2, Margin = new Thickness(-5, 0, -5, 0) };
+                var col = new[] { new StackPanel(), new StackPanel() };
+                var tall = new double[2];
+                foreach (var c in col) cols.Children.Add(c);
+                // The ones you're collecting first, then the closest to done.
+                foreach (var set in tier.OrderByDescending(x => x.Active).ThenByDescending(x => x.Have() / (double)Math.Max(1, x.Need())))
                 {
-                    bool got = _s.IsFound(it.Name);
-                    items.Children.Add(Theme.Chip((got ? "✓ " : "") + (it.Qty > 1 ? it.Qty + "× " : "") + it.Name, got ? ((SolidColorBrush)Theme.Good).Color : Color.FromRgb(0x80, 0x86, 0x8E), got));
+                    int c = tall[0] <= tall[1] ? 0 : 1;
+                    tall[c] += set.Active ? 80 + 42 * set.Items.Count : 68;
+                    col[c].Children.Add(SetCard(set));
                 }
-                body.Children.Add(items);
-                Place(Kit.Card(body, margin: new Thickness(5, 0, 5, 10)));
+                sets.Children.Add(cols);
             }
-            if (_s.Sets.Count == 0) Place(Kit.Card(new TextBlock { Text = "No sets yet. Turn on Advanced mode in General to type them in.", Foreground = Theme.Dim }, margin: new Thickness(5, 0, 5, 10)), wide: true);
+            if (_s.Sets.Count == 0) sets.Children.Add(Kit.Card(new TextBlock { Text = "No sets yet. Turn on Advanced mode in General to type them in.", Foreground = Theme.Dim }));
         }
-        Fill();
         p.Children.Add(sets);
 
         // Editing the set list by hand or reading it off the screen: advanced.
@@ -616,12 +662,21 @@ public sealed class ControlWindow : Window
             AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap, Height = 260, FontFamily = new FontFamily("Consolas"),
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         };
+        // Switches flipped above belong in the text too, unless it is being edited.
+        string clean = editor.Text;
+        syncEditor = () => { if (editor.Text == clean && _s.Sets.Count > 0) editor.Text = clean = Store.FormatSets(_s.Sets); };
         var captured = new TextBox { AcceptsReturn = true, Height = 110, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, FontFamily = new FontFamily("Consolas"), Margin = new Thickness(0, 10, 0, 0) };
         var ec = new StackPanel();
         ec.Children.Add(editor);
         ec.Children.Add(Kit.Hint("A [Set name] line, then one item per line. x10 for amounts. A * after the payout marks it as collecting."));
         var eb = new WrapPanel { Margin = new Thickness(0, 12, 0, 0) };
-        eb.Children.Add(Kit.Button("Save sets", () => { _s.Sets.Clear(); _s.Sets.AddRange(Store.ParseSets(editor.Text, _s.Sets.ToList())); _s.NotifyChanged(); Fill(); }, primary: true));
+        eb.Children.Add(Kit.Button("Save sets", () =>
+        {
+            var typed = Store.ParseSets(editor.Text, _s.Sets);   // before the old sets go: it takes their counts over
+            _s.Sets.Clear(); _s.Sets.AddRange(typed);
+            clean = editor.Text;
+            Changed(); Fill();
+        }, primary: true));
         eb.Children.Add(Kit.Button("Read from game screen", async () =>
         {
             var r = GameRect();
@@ -634,7 +689,57 @@ public sealed class ControlWindow : Window
         ec.Children.Add(captured);
         adv.Children.Add(Kit.Card(ec));
         p.Children.Add(Adv(adv));
+        Fill();
+        p.IsVisibleChanged += (_, _) => { if (p.IsVisible) { Fill(); syncEditor(); } };
+        FollowHotkey(p, show);
         return Scroll(p, 1120);
+    }
+
+    /// <summary>One item of a set you're collecting: picture, name and a counter. A click anywhere on the row adds one.</summary>
+    private static UIElement CountRow(SetItem it, Action changed)
+    {
+        var count = new TextBlock { FontSize = 15, FontFamily = Theme.Display, Width = 48, TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+        var name = new TextBlock { Text = it.Name, FontSize = 13.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(10, 0, 8, 0), ToolTip = it.Name };
+        Border minus = null!, plus = null!;
+        void Show()
+        {
+            count.Text = $"{it.Have}/{it.Need()}";
+            count.Foreground = it.Done() ? Theme.Good : it.Have > 0 ? Theme.Lime : Theme.Text;
+            name.Foreground = it.Done() ? Theme.Dim : Theme.Text;
+            minus.IsEnabled = it.Have > 0; plus.IsEnabled = !it.Done();
+        }
+        void Add(int n) { if (it.Count(it.Have + n)) { Show(); changed(); } }
+        Border Step(string sign, int n, string tip)
+        {
+            var b = Kit.Button(sign, () => Add(n), tip: tip);
+            b.Width = b.Height = 28; b.Padding = new Thickness(0); b.Margin = new Thickness(0); b.VerticalAlignment = VerticalAlignment.Center;
+            var t = (TextBlock)b.Child; t.FontSize = 16; t.VerticalAlignment = VerticalAlignment.Center;
+            return b;
+        }
+        minus = Step("−", -1, "One less"); plus = Step("+", 1, "One more");
+        var counter = Kit.Line(minus, count, plus);
+        // A click that just misses a button, or lands on a greyed out one, must not count as a click on the row.
+        counter.Background = Brushes.Transparent;
+        counter.MouseLeftButtonUp += (_, e) => e.Handled = true;
+        var g = new DockPanel { Margin = new Thickness(6, 4, 4, 4) };
+        var tile = CollectionCard.Tile(it.Name, 34);
+        DockPanel.SetDock(tile, Dock.Left); DockPanel.SetDock(counter, Dock.Right);
+        g.Children.Add(tile); g.Children.Add(counter); g.Children.Add(name);
+        var row = new Border { Child = g, CornerRadius = new CornerRadius(7), Background = Brushes.Transparent, Cursor = Cursors.Hand, Margin = new Thickness(-6, 0, -4, 0) };
+        row.MouseEnter += (_, _) => row.Background = Kit.NavHover;
+        row.MouseLeave += (_, _) => row.Background = Brushes.Transparent;
+        row.MouseLeftButtonUp += (_, _) => Add(1);
+        Show();
+        return row;
+    }
+
+    /// <summary>Keeps a page's collection list switch right: Ctrl+Shift+L and the switch on the other page change it too.</summary>
+    private void FollowHotkey(FrameworkElement page, Toggle show)
+    {
+        void Sync() { if (show.IsOn != _s.Settings.ShowCollections) show.IsOn = _s.Settings.ShowCollections; }
+        var t = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+        t.Tick += (_, _) => Sync();
+        page.IsVisibleChanged += (_, _) => { if (page.IsVisible) { Sync(); t.Start(); } else t.Stop(); };
     }
 
     private System.Drawing.Rectangle? GameRect()
@@ -724,11 +829,14 @@ public sealed class ControlWindow : Window
         void Saved() { _s.NotifyChanged(); _refreshOverlay(); }
         Toggle Sw(bool on, Action<bool> set) { var t = new Toggle(on); t.Toggled += v => { set(v); Saved(); }; return t; }
 
+        var list = Sw(st.ShowCollections, v => st.ShowCollections = v);
+        FollowHotkey(p, list);
         p.Children.Add(Kit.Section("On screen"));
         p.Children.Add(Kit.Group(
             Kit.Row("Hover cards", "Value, sets and room info when you hover an item or key.", Sw(st.AutoHoverCard, v => st.AutoHoverCard = v)),
             Kit.Row("Session pill", "Time, net and $/hr in the top right corner.", Sw(st.ShowSessionPill, v => st.ShowSessionPill = v)),
             Kit.Row("Harvest timer", "Countdown to your next weed harvest, next to the pill.", Sw(st.ShowHarvestTimer, v => st.ShowHarvestTimer = v)),
+            Kit.Row("Collection list", NoBreak("What you still need for your sets, on the left side. Ctrl+Shift+L."), list),
             Kit.Row("Hide from recordings", "Keeps the overlay out of clips. Leave on: it helps the overlay read the screen.", Sw(st.HideFromCapture, v => st.HideFromCapture = v))));
 
         var scale = new Slider { Minimum = 0.8, Maximum = 1.5, Value = st.CardScale, Width = 180, TickFrequency = 0.05, IsSnapToTickEnabled = true };

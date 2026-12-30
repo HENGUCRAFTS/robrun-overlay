@@ -454,8 +454,10 @@ public static class Program
         }
         {
             var seeded = Store.ParseSets(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "seed", "collections.txt")), Array.Empty<CollectionSet>());
-            Check("collections: 34 seeded sets", seeded.Count == 34 && seeded.Count(x => x.Tier == "Unique") == 10 && seeded.All(x => x.Payout > 0), seeded.Count.ToString());
+            Check("collections: 34 seeded sets", seeded.Count == 34 && seeded.Count(x => x.Tier == "Unique") == 10 && seeded.Count(x => x.Tier == "Special") == 10 && seeded.Count(x => x.Tier == "Uncommon") == 7 && seeded.Count(x => x.Tier == "Basic") == 7 && seeded.All(x => x.Payout > 0), seeded.Count.ToString());
             var mergedSets = Store.MergeSets(new() { new CollectionSet { Name = seeded[0].Name, Active = true }, new CollectionSet { Name = "Mine" } }, seeded);
+            var renamed = Store.MergeSets(new() { new CollectionSet { Name = "Rare · Old Pocket Bottle + Premium Multitool", Active = true, Items = { new SetItem { Name = "Old Pocket Bottle", Qty = 4, Have = 2 } } }, new CollectionSet { Name = "Basic · Gyroscope + Modern Compass", Active = true } }, seeded);
+            Check("collections: sets saved under the old tier names are kept", renamed.Count == 34 && renamed.Count(x => x.Active) == 2 && renamed.Single(x => x.Name.Contains("Old Pocket")) is { Tier: "Special" } rn && rn.Items[0].Have == 2 && renamed.Single(x => x.Name.Contains("Gyroscope")).Tier == "Uncommon", renamed.Count.ToString());
             Check("collections: merge keeps your ticks and sets", mergedSets.Count == 35 && mergedSets.First(x => x.Name == seeded[0].Name).Active && mergedSets.First(x => x.Name == seeded[0].Name).Items.Count == 3);
         }
         Check("key type from OCR'd title", Store.KeyTypeOf("Keycard") == "keycard" && Store.KeyTypeOf("ID Card") == "id card" && Store.KeyTypeOf("Room Key") == "room key" && Store.KeyTypeOf("Safe Key") == "safe key");
@@ -495,7 +497,10 @@ public static class Program
         Tests.HoverTests.Run(s, Check);
         using (var ic = AppIcon()) Check("app icon loads for the tray", ic.Width >= 16, $"{ic.Width}x{ic.Height}");
         Tests.EditorTests.Run(s, Check);
+        Tests.IconTests.Run(s, Check);
         Tests.SessionTests.Run(Check);
+        Tests.HudTests.Run(Check);
+        Tests.CollectionTests.Run(Check);
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "selftest.txt"), sb.ToString() + $"\n{fails} failed\n");
         return fails;
     }

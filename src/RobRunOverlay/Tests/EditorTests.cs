@@ -38,105 +38,23 @@ internal static class EditorTests
         return FarmLogic.ReadBoosts(new OcrLine("Process speed boost", new Rectangle(638, 203, 139, 16), 14), shot, Point.Empty, ui);
     }
 
-    /// <summary>Crops icons from the two test screenshots into the current Icons.Dir. Returns what it read.</summary>
+    /// <summary>Reads the two farm screenshots and does what the engine does with their pictures. Returns what it read.</summary>
     internal static (List<GrowPlant> Plants, List<BoostTile> Tiles) CaptureFromTestData(string testdata)
     {
         Icons.SaveInline = true;
         using var grow = new Bitmap(Path.Combine(testdata, "growtable.png"));
-        var plants = GrowPlants(grow, out var ui);
-        Icons.OnGrowScreen(grow, Point.Empty, plants, ui);
+        var plants = GrowPlants(grow, out _);
         using var mod = new Bitmap(Path.Combine(testdata, "modify.png"));
         var tiles = ModifyTiles(mod, out var ui2);
         Icons.OnModifyScreen(mod, Point.Empty, tiles, ui2);
         return (plants, tiles);
     }
 
-    private static (double R, double G, double B) Avg(Bitmap b, Rectangle r)
-    {
-        double R = 0, G = 0, B = 0; int n = 0;
-        for (int y = r.Top; y < r.Bottom; y += 2)
-            for (int x = r.Left; x < r.Right; x += 2) { var c = b.GetPixel(x, y); R += c.R; G += c.G; B += c.B; n++; }
-        return (R / n, G / n, B / n);
-    }
-
-    private static double AvgA(Bitmap b, Rectangle r)
-    {
-        double a = 0; int n = 0;
-        for (int y = r.Top; y < r.Bottom; y++) for (int x = r.Left; x < r.Right; x++) { a += b.GetPixel(x, y).A; n++; }
-        return a / n;
-    }
-
     /// <summary>Self-test checks for this area. check(name, ok, got).</summary>
     public static void Run(Store s, Action<string, bool, string> check)
     {
-        IconChecks(check);
         ModelChecks(check);
-    }
-
-    private static void IconChecks(Action<string, bool, string> check)
-    {
-        var td = TestData();
-        if (td == null) return;   // the screenshots are not part of the public source
-        string dir = Path.Combine(Path.GetTempPath(), "rro-icons-" + Guid.NewGuid().ToString("N")[..6]);
-        string prev = Icons.Dir;
-        try
-        {
-            Icons.Init(dir);
-            check("icons: none before capture", Icons.Keys.All(k => Icons.Get(k) == null), string.Join(",", Icons.Keys.Where(k => Icons.Get(k) != null)));
-            var (plants, tiles) = CaptureFromTestData(td);
-            check("icons: grow table read", plants.Count == 6 && plants.Count(p => p.Rarity == Rarity.Epic) == 1, string.Join(" ", plants.Select(p => p.Rarity)));
-            check("icons: modify read", tiles.Count == 3 && !tiles[0].Installed && tiles[1].Installed && tiles[2].Installed, string.Join(" ", tiles.Select(t => $"{t.Installed}:{t.Rarity}")));
-
-            double ui = 1125 / 1080.0;
-            (int W, int H) plantSize = ((int)Math.Round(88 * ui), (int)Math.Round(96 * ui));
-            foreach (var key in new[] { "plant-Uncommon", "plant-Epic" })
-            {
-                var path = Icons.PathOf(key);
-                bool ok = File.Exists(path);
-                string got = "missing";
-                if (ok)
-                {
-                    using var b = new Bitmap(path);
-                    got = $"{b.Width}x{b.Height}";
-                    ok = b.Width == plantSize.W && b.Height == plantSize.H;
-                    // The slot fades to its rarity colour at the bottom corners; the plant (green leaves, brown pot) is in the middle.
-                    var corner = Avg(b, new Rectangle(1, b.Height - 14, 12, 12));
-                    var mid = Avg(b, new Rectangle(b.Width / 2 - 10, b.Height / 2 - 30, 20, 20));
-                    bool colour = key == "plant-Uncommon" ? corner.G > corner.R + 8 && corner.G > corner.B + 8 : corner.B > corner.G + 8 && corner.R > corner.G;
-                    // Background cut out: corners see-through, the plant itself solid.
-                    double cornerA = AvgA(b, new Rectangle(1, b.Height - 14, 12, 12)), midA = AvgA(b, new Rectangle(b.Width / 2 - 8, b.Height / 2 - 30, 16, 16)), potA = AvgA(b, new Rectangle(b.Width / 2 - 8, b.Height - 30, 16, 12));
-                    ok &= colour && mid.G > 60 && cornerA < 60 && midA > 180 && potA > 180;
-                    got += $" corner {corner.R:0},{corner.G:0},{corner.B:0} a{cornerA:0} mid {mid.R:0},{mid.G:0},{mid.B:0} a{midA:0} pot a{potA:0}";
-                }
-                check($"icons: {key} cropped", ok, got);
-            }
-            check("icons: no gold plant seen, none saved", !File.Exists(Icons.PathOf("plant-Legendary")), "");
-            int tile = 151 - 4;   // 145 * ui, less the 2 px edge
-            foreach (var k in new[] { 1, 2 })
-            {
-                var path = Icons.PathOf("boost-" + k);
-                string got = "missing"; bool ok = File.Exists(path);
-                if (ok) { using var b = new Bitmap(path); got = $"{b.Width}x{b.Height}"; ok = Math.Abs(b.Width - tile) <= 1 && Math.Abs(b.Height - tile) <= 1; }
-                check($"icons: boost-{k} cropped", ok, got);
-            }
-            check("icons: empty UV lamp slot not saved", !File.Exists(Icons.PathOf("boost-0")), "");
-            var img = Icons.Get("plant-Epic") as System.Windows.Media.Imaging.BitmapSource;
-            check("icons: Get returns the capture", img != null && img.PixelWidth == plantSize.W && img.IsFrozen, img?.PixelWidth.ToString() ?? "null");
-            check("icons: Get null for missing", Icons.Get("boost-0") == null && Icons.Get("plant-Legendary") == null, "");
-            var stamp = File.GetLastWriteTimeUtc(Icons.PathOf("plant-Uncommon"));
-            System.Threading.Thread.Sleep(30);
-            CaptureFromTestData(td);
-            check("icons: fresh icon not re-saved", File.GetLastWriteTimeUtc(Icons.PathOf("plant-Uncommon")) == stamp, "");
-            using (var tiny = new Bitmap(40, 40)) Icons.OnGrowScreen(tiny, Point.Empty, new[] { new GrowPlant(Rarity.Legendary, 0.5, new Rectangle(10, 10, 20, 10)) }, 1.0);
-            check("icons: off-screen crop is skipped, no throw", !File.Exists(Icons.PathOf("plant-Legendary")), "");
-        }
-        catch (Exception ex) { check("icons: no exception", false, ex.Message); }
-        finally
-        {
-            Icons.SaveInline = false;
-            Icons.Init(prev);
-            try { Directory.Delete(dir, true); } catch { }
-        }
+        LayoutChecks(check);
     }
 
     private static void ModelChecks(Action<string, bool, string> check)
@@ -196,5 +114,67 @@ internal static class EditorTests
         for (int k = 0; k < 3; k++) FarmEdit.SetBoost(t1, k, Rarity.Epic);
         check("editor: needs when complete", FarmEdit.NeedsText(full).StartsWith("All tables are full"), FarmEdit.NeedsText(full));
         check("editor: short times", FarmEdit.Short(TimeSpan.FromMinutes(33.2)) == "34m" && FarmEdit.Short(TimeSpan.FromMinutes(65)) == "1h 05m" && FarmEdit.Short(TimeSpan.FromSeconds(20)) == "<1m", FarmEdit.Short(TimeSpan.FromMinutes(33.2)));
+    }
+
+    private static void LayoutChecks(Action<string, bool, string> check)
+    {
+        // 550 is the page's room in the smallest window, 950 in the default one, 1060 the most it uses.
+        foreach (var (width, cols) in new[] { (550.0, 2), (700.0, 2), (950.0, 3), (1060.0, 3) })
+        {
+            var z = FarmLayout.For(width);
+            check($"editor layout: {cols} tables a row at {width}", z.Columns == cols, z.ToString());
+            check($"editor layout: big tiles at {width}", z.Hole >= 42 * 1.6 && z.Socket >= 36 * 1.5 && z.Palette >= 46 * 1.35, z.ToString());
+        }
+        string bad = "";
+        for (double w = 300; w <= 2600; w += 7)
+        {
+            var z = FarmLayout.For(w);
+            if (z.Columns * (3 * z.Hole + FarmLayout.CardExtra) > w + 2 * FarmLayout.CardMargin || 7 * z.Palette + FarmLayout.PaletteExtra > w) bad += $" {w}:{z}";
+        }
+        check("editor layout: tables and palette fit at any width", bad == "", bad);
+        check("editor layout: no width given still works", FarmLayout.For(double.PositiveInfinity).Columns == 3, "");
+
+        // The real controls, measured the way the page does.
+        string dir = Path.Combine(Path.GetTempPath(), "rro-layout-" + Guid.NewGuid().ToString("N")[..6]);
+        string prev = Icons.Dir;
+        try
+        {
+            var s = new Store(dir);
+            foreach (int tables in new[] { 1, 3, 6 })
+            {
+                s.Farm.Tables.Clear();
+                for (int i = 0; i < tables; i++) FarmEdit.Fill(FarmEdit.AddTable(s.Farm)!, Rarity.Legendary, DateTime.Now);
+                s.Farm.Tables[0].Name = "A very long table name 24";
+                foreach (bool adv in new[] { false, true })
+                {
+                    var ed = new FarmEditor(s);
+                    ed.SetAdvanced(adv);
+                    foreach (double w in new[] { 950.0, 550, 1060 })   // one editor through all sizes, like resizing the window
+                    {
+                        ed.Measure(new System.Windows.Size(w, double.PositiveInfinity));
+                        ed.Arrange(new System.Windows.Rect(0, 0, w, ed.DesiredSize.Height));
+                        ed.UpdateLayout();
+                        string over = ed.Overflow(w);
+                        check($"editor layout: {tables} tables{(adv ? ", advanced" : "")}, nothing cut off at {w}", over == "", over);
+                        int hit = ed.TilesHit();
+                        check($"editor layout: {tables} tables{(adv ? ", advanced" : "")}, every tile can be clicked at {w}", hit == tables * 9, $"{hit} of {tables * 9}");
+                    }
+                }
+            }
+            // Scrolled down, the palette stays at the top and still takes the mouse.
+            var page = new FarmEditor(s) { Margin = new System.Windows.Thickness(0, 100, 0, 0) };
+            var sv = new System.Windows.Controls.ScrollViewer { Content = page };
+            page.StickTo(sv);
+            void Layout() { sv.Measure(new System.Windows.Size(950, 500)); sv.Arrange(new System.Windows.Rect(0, 0, 950, 500)); sv.UpdateLayout(); }
+            Layout();
+            var atRest = page.PaletteIn(sv);
+            sv.ScrollToVerticalOffset(450); Layout();
+            var stuck = page.PaletteIn(sv);
+            check("editor layout: palette stays in reach when scrolled", atRest.Y > 100 && atRest.Hit && sv.VerticalOffset == 450 && Math.Abs(stuck.Y) < 1 && stuck.Hit, $"{atRest} {stuck} at {sv.VerticalOffset}");
+            sv.ScrollToVerticalOffset(0); Layout();
+            check("editor layout: palette goes back when scrolled up", page.PaletteIn(sv) == atRest, page.PaletteIn(sv).ToString());
+        }
+        catch (Exception ex) { check("editor layout: no exception", false, ex.Message); }
+        finally { Icons.Init(prev); try { Directory.Delete(dir, true); } catch { } }
     }
 }

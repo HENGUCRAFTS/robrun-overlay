@@ -63,7 +63,7 @@ public sealed class Engine
     private bool _cashOnScreen;
     private int _farmHits;
     private readonly HarvestWatch _harvest = new(); private readonly HashSet<FarmTable> _harvestRound = new();
-    private DateTime _harvestLook = DateTime.MinValue, _harvestAt = DateTime.MinValue; private int _harvestNo;
+    private DateTime _harvestLook = DateTime.MinValue, _harvestAt = DateTime.MinValue; private int _harvestNo; private bool _harvestTell;
     private List<SlotRead> _growRead = new();
     private FarmTable? _lastTable; private DateTime _growAt = DateTime.MinValue; private string _growKey = "";
     private List<BoostTile> _boosts = new(); private DateTime _boostAt = DateTime.MinValue;
@@ -184,6 +184,7 @@ public sealed class Engine
             _harvestLook = now;
             await WatchHarvest(game);
         }
+        TellHarvest(DateTime.Now);
         FinishFull();
 
         bool farm = FarmPinned || now < _farmUntil;
@@ -213,7 +214,12 @@ public sealed class Engine
         if (TipFinder.Find(GrabScreen, game, cursor, ui) is { } box)
         {
             var around = box; around.Inflate((int)(10 * ui), (int)(10 * ui)); around.Intersect(game);
-            using var shot = GrabScreen(around);
+            // One grab for the item box and the slot beside it: the card may cover that slot a moment later.
+            var slot = ItemPicture.Area(box, cursor, game, ui);
+            var wide = slot.IsEmpty ? around : Rectangle.Union(around, slot);
+            var covered = Mask.Rects;
+            using var both = GrabScreen(wide);
+            using var shot = both.Clone(new Rectangle(around.X - wide.X, around.Y - wide.Y, around.Width, around.Height), both.PixelFormat);
             var inner = box; inner.Inflate(-(int)(4 * ui), -(int)(4 * ui));
             PixelGrid look;
             using (var cut = shot.Clone(new Rectangle(inner.X - around.X, inner.Y - around.Y, inner.Width, inner.Height), shot.PixelFormat)) look = new PixelGrid(cut, inner.Location);
@@ -228,6 +234,7 @@ public sealed class Engine
                     tip = tip with { Box = box };
                     _open = (inner, look, print, tip); _unreadable = null;
                     ShowTip(tip, cursor, ui);
+                    Icons.OnItem(_s, tip, both, wide.Location, cursor, covered);
                     return;
                 }
                 _unreadable = print;
@@ -274,6 +281,7 @@ public sealed class Engine
         var region = Rectangle.Intersect(game, Rectangle.FromLTRB(
             cursor.X - (int)(560 * ui), cursor.Y - (int)(460 * ui), cursor.X + (int)(640 * ui), cursor.Y + (int)(460 * ui)));
         if (region.Width < 50 || region.Height < 50) return false;
+        var covered = Mask.Rects;
         using var shot = GrabScreen(region);
         var tip = await ReadTip(_ocr, shot, region.Location, cursor, ui);
         if (tip == null) return false;
@@ -282,6 +290,7 @@ public sealed class Engine
         if (area.Width > 20 && area.Height > 10)
             using (var cut = shot.Clone(new Rectangle(area.X - region.X, area.Y - region.Y, area.Width, area.Height), shot.PixelFormat)) _open = (area, new PixelGrid(cut, area.Location), null, tip);
         ShowTip(tip, cursor, ui);
+        Icons.OnItem(_s, tip, shot, region.Location, cursor, covered);
         return true;
     }
 
@@ -568,7 +577,6 @@ public sealed class Engine
         var bounds = FarmLogic.GrowBounds(f.Headers, game.Right, game.Bottom);
         var plants = FarmLogic.ReadPlants(takes, shot, game.Location, ui, bounds);
         if (plants.Count == 0) return;
-        Icons.OnGrowScreen(shot, game.Location, plants, ui);
         var reads = FarmLogic.SlotReads(plants, bounds, ui);
         string key = string.Join(",", reads.Select(r => $"{r.Slot}:{r.Rarity}"));
         if (key != _growPending) { _growPending = key; return; }                            // same plants twice: screen settled
@@ -674,20 +682,28 @@ public sealed class Engine
         else if (was && !_harvest.Active) Log.Write($"farm: harvest bar stopped at {_harvest.Reached * 100:0}%, not counted");
     }
 
-    private void OnHarvestSeen(DateTime now)
+    internal void OnHarvestSeen(DateTime now)
     {
-        List<FarmTable> hit; bool first; TimeSpan? next;
-        lock (_farmGate)
-        {
-            hit = FarmTimer.HarvestSeen(_s.Farm, _harvestRound, _harvestAt, now, out first);
-            next = FarmTimer.NextReady(_s.Farm, now);
-        }
+        List<FarmTable> hit; bool first;
+        lock (_farmGate) hit = FarmTimer.HarvestSeen(_s.Farm, _harvestRound, _harvestAt, now, out first);
         _harvestAt = now; _harvestNo = first ? 1 : _harvestNo + 1;
         Log.Write($"farm: harvest seen (no. {_harvestNo} this visit), started {(hit.Count == 0 ? "nothing" : string.Join(", ", hit.Select(t => t.Name)))}");
         if (hit.Count == 0) return;
-        _dirty = true;
-        if (first) Toast?.Invoke("Harvest seen, timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
+        _dirty = _harvestTell = true;
         SessionChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// One message for the whole visit: the timer starts at once, the message comes when no harvest followed for
+    /// 8 seconds. A bar that is filling right then holds it back.
+    /// </summary>
+    internal void TellHarvest(DateTime now)
+    {
+        if (!_harvestTell || _harvest.Active || now - _harvestAt < TimeSpan.FromSeconds(8)) return;
+        _harvestTell = false;
+        TimeSpan? next;
+        lock (_farmGate) next = FarmTimer.NextReady(_s.Farm, now);
+        Toast?.Invoke($"{_harvestNo} table{(_harvestNo == 1 ? "" : "s")} harvested, timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
     }
 
     /// <summary>"I just harvested everything" (Ctrl+Shift+F, or the button in the control window): every planted slot starts over now.</summary>
@@ -707,6 +723,7 @@ public sealed class Engine
         }
         _dirty = true;
         try { _s.Save(); } catch (Exception ex) { Log.Write("save after harvest: " + ex.Message); }
+        _harvestTell = false;   // this has its own message
         Log.Write("farm: harvested everything, timers restarted");
         Toast?.Invoke("Harvest timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
         SessionChanged?.Invoke();

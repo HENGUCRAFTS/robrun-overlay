@@ -13,6 +13,11 @@ public static class PatchNotes
 
     public static readonly IReadOnlyList<Note> All = new Note[]
     {
+        new("0.3.0", new(2026, 12, 30),
+            "New: a collection shopping list on your screen (Ctrl+Shift+L)",
+            "Bigger tables and icons on the Weed farm page",
+            "The overlay now has sharp corners and sits right at the edge of the screen",
+            "One popup after your last harvest, with how many tables you took"),
         new("0.2.7", new(2026, 12, 30),
             "Fixed the weed timer not starting by itself when you harvest"),
         new("0.2.6", new(2026, 12, 30),
