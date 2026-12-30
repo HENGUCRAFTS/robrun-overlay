@@ -98,6 +98,41 @@ public static class FarmTimer
         if (f.HarvestLog.Count > 200) f.HarvestLog.RemoveRange(0, f.HarvestLog.Count - 200);
     }
 
+    /// <summary>Harvests closer together than this belong to the same visit.</summary>
+    public static readonly TimeSpan Round = TimeSpan.FromMinutes(6);
+    /// <summary>A table this far along counts as due when a harvest is seen: the timer can be a few minutes off.</summary>
+    public const double Due = 0.85;
+
+    /// <summary>
+    /// A harvest was seen on screen, but not at which table. It was one that was due, so every due table starts over now;
+    /// tables still growing are left alone. More harvests in the same visit move the tables already started to the
+    /// latest one, so "ready" is never shown too early. Nothing due (the timer was off): the most grown table it is.
+    /// Returns the tables whose timer changed; <paramref name="first"/> is true for the first harvest of a visit.
+    /// </summary>
+    public static List<FarmTable> HarvestSeen(FarmState f, HashSet<FarmTable> round, DateTime last, DateTime now, out bool first)
+    {
+        first = now - last > Round;
+        if (first) round.Clear();
+        round.IntersectWith(f.Tables);
+        double? Grown(FarmTable t) => Enumerable.Range(0, SlotCount).Select(i => SlotProgress(f, t, i, now)).Where(p => p != null).DefaultIfEmpty(null).Max();
+        var rest = f.Tables.Where(t => !round.Contains(t) && t.Slots.Any(s => s != Rarity.Unknown)).Select(t => (Table: t, P: Grown(t))).ToList();
+        // A table that was never timed starts with the first harvest seen.
+        var hit = rest.Where(x => x.P is null or >= Due).Select(x => x.Table).ToList();
+        if (hit.Count == 0 && round.Count == 0 && rest.Count > 0)
+        {
+            double top = rest.Max(x => x.P!.Value);
+            hit = rest.Where(x => x.P >= top - 0.03).Select(x => x.Table).ToList();
+        }
+        foreach (var t in hit) round.Add(t);
+        foreach (var t in round) HarvestTable(f, t, now);
+        if (first && round.Count > 0)
+        {
+            f.LastHarvest = now; f.HarvestLog.Add(now);
+            if (f.HarvestLog.Count > 200) f.HarvestLog.RemoveRange(0, f.HarvestLog.Count - 200);
+        }
+        return round.ToList();
+    }
+
     /// <summary>Put a plant in a slot (or clear it with Unknown). A new plant starts growing now.</summary>
     public static void SetSlot(FarmTable t, int i, Rarity r, DateTime now)
     {

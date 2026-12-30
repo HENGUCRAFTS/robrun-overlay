@@ -62,6 +62,9 @@ public sealed class Engine
     private DateTime _atmAt = DateTime.MinValue, _fenceAt = DateTime.MinValue;
     private bool _cashOnScreen;
     private int _farmHits;
+    private readonly HarvestWatch _harvest = new(); private readonly HashSet<FarmTable> _harvestRound = new();
+    private DateTime _harvestLook = DateTime.MinValue, _harvestAt = DateTime.MinValue; private int _harvestNo, _harvestLooks;
+    private List<SlotRead> _growRead = new();
     private FarmTable? _lastTable; private DateTime _growAt = DateTime.MinValue; private string _growKey = "";
     private List<BoostTile> _boosts = new(); private DateTime _boostAt = DateTime.MinValue;
     private string _growPending = "", _boostPending = "", _boostDone = "";
@@ -174,6 +177,12 @@ public sealed class Engine
                 _lastFarm = now;
                 await ScanFarm(game);
             }
+        }
+        // In your own grow room: watch for the HARVEST bar, so the timer starts without a key press.
+        if ((now < _farmUntil || _harvest.Active) && now - _harvestLook > TimeSpan.FromMilliseconds(350))
+        {
+            _harvestLook = now;
+            await WatchHarvest(game);
         }
         FinishFull();
 
@@ -563,8 +572,10 @@ public sealed class Engine
         var reads = FarmLogic.SlotReads(plants, bounds, ui);
         string key = string.Join(",", reads.Select(r => $"{r.Slot}:{r.Rarity}"));
         if (key != _growPending) { _growPending = key; return; }                            // same plants twice: screen settled
-        if (key == _growKey && now - _growAt < TimeSpan.FromSeconds(6)) { _growAt = now; return; }   // same screen still open
-        _growKey = key; _growAt = now;
+        // Same screen still open: nothing new, unless a bar dropped (harvested while looking).
+        bool dropped = reads.Any(r => _growRead.Any(o => o.Slot == r.Slot && r.Progress < o.Progress - 0.1));
+        if (key == _growKey && now - _growAt < TimeSpan.FromSeconds(6) && !dropped) { _growAt = now; return; }
+        _growKey = key; _growAt = now; _growRead = reads;
 
         ReadResult res;
         lock (_farmGate) res = FarmTimer.ApplyRead(_s.Farm, reads, now);
@@ -646,6 +657,34 @@ public sealed class Engine
         var strip = new Rectangle(game.Left + game.Width * 40 / 100, game.Top + game.Height * 89 / 100, game.Width * 20 / 100, game.Height * 8 / 100);
         using var shot = GrabScreen(strip);
         return ScreenReader.AtHome(await _ocr.ReadAsync(shot, strip.Location, 2.0));
+    }
+
+    /// <summary>One look for the HARVEST bar in the middle of the screen.</summary>
+    internal async Task WatchHarvest(Rectangle game)
+    {
+        double? fill = null;
+        var region = HarvestWatch.Region(game);
+        using (var shot = GrabScreen(region))
+            if (HarvestWatch.Word(await _ocr.ReadAsync(shot, region.Location, HarvestWatch.Scales[_harvestLooks++ % HarvestWatch.Scales.Length]), game) is { } word) fill = HarvestWatch.Fill(shot, region.Location, word.Box);
+        var now = DateTime.Now;
+        if (fill != null) _farmUntil = now.AddSeconds(15);
+        if (_harvest.Feed(fill, now)) OnHarvestSeen(now);
+    }
+
+    private void OnHarvestSeen(DateTime now)
+    {
+        List<FarmTable> hit; bool first; TimeSpan? next;
+        lock (_farmGate)
+        {
+            hit = FarmTimer.HarvestSeen(_s.Farm, _harvestRound, _harvestAt, now, out first);
+            next = FarmTimer.NextReady(_s.Farm, now);
+        }
+        _harvestAt = now; _harvestNo = first ? 1 : _harvestNo + 1;
+        Log.Write($"farm: harvest seen (no. {_harvestNo} this visit), started {(hit.Count == 0 ? "nothing" : string.Join(", ", hit.Select(t => t.Name)))}");
+        if (hit.Count == 0) return;
+        _dirty = true;
+        if (first) Toast?.Invoke("Harvest seen, timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
+        SessionChanged?.Invoke();
     }
 
     /// <summary>"I just harvested everything" (Ctrl+Shift+F, or the button in the control window): every planted slot starts over now.</summary>

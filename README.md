@@ -3,7 +3,7 @@
 A free, lightweight tool to keep track of all the important stuff in the Steam game ROB RUN. Open source.
 
 - **Item cards.** Hover an item and a card appears beside the game's own box. For keys it shows which safe or room they open, what to bring and what is inside.
-- **Weed farm timer.** Counts down to your next harvest, with your plants and boosts taken into account.
+- **Weed farm timer.** Starts by itself when you harvest and counts down to the next one, with your plants and boosts taken into account.
 - **Session money.** What you earned, what you spent and how much that is per hour. After a crash you can carry on with the last session.
 - **Collections.** Items from the sets you are collecting light up gold, so you do not sell them by mistake.
 
@@ -20,7 +20,7 @@ It looks for new versions by itself and installs them the next time it starts. Y
 | Keys | What they do |
 |---|---|
 | Ctrl+Shift+O | Open the settings |
-| Ctrl+Shift+F | I harvested everything: restart the farm timer |
+| Ctrl+Shift+F | Restart the farm timer by hand, if it missed a harvest |
 | Ctrl+Shift+H | Hide or show the overlay |
 
 ## How it works, and what it stays away from

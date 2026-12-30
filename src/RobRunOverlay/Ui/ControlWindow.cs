@@ -168,7 +168,7 @@ public sealed class ControlWindow : Window
         }
         Step("1", "Hover anything", "Items show their value and sets. Keys show what is in the room and what to bring.");
         Step("2", "Track your money", "Sales and buys are counted for you. The pill top right shows net and $/hr.");
-        Step("3", "Time your weed", "Set up your tables once, then press " + NoBreak("Ctrl+Shift+F") + " after each harvest.");
+        Step("3", "Time your weed", "Set up your tables once. The timer starts by itself when you harvest.");
         p.Children.Add(steps);
         p.Children.Add(Kit.Hint("Play in borderless windowed mode. In exclusive fullscreen nothing can show on top of the game."));
 
@@ -184,7 +184,7 @@ public sealed class ControlWindow : Window
         var keys = new StackPanel();
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+O", "Open this window"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+H", "Hide or show the overlay"));
-        keys.Children.Add(Kit.Hotkey("Ctrl+Shift+F", "I harvested everything: restart the farm timer"));
+        keys.Children.Add(Kit.Hotkey("Ctrl+Shift+F", "Restart the farm timer by hand, if it missed a harvest"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+S", "Open up the session pill"));
         keys.Children.Add(Adv(Kit.Hotkey("Ctrl+Shift+G", "Pin the farm panel")));
         keys.Children.Add(Adv(Kit.Hotkey("Ctrl+Shift+T", "Hide or show the harvest timer")));
@@ -482,7 +482,7 @@ public sealed class ControlWindow : Window
 
     private UIElement FarmPage()
     {
-        var p = Page("Weed farm", "Drag plants and upgrades onto your tables. After a harvest, press the lime button or Ctrl+Shift+F in game.");
+        var p = Page("Weed farm", "Drag plants and upgrades onto your tables. The timer starts by itself when you harvest. If it missed one, press the lime button or Ctrl+Shift+F in game.");
         _farmEditor = new FarmEditor(_s);
         _farmEditor.SetAdvanced(Advanced);
         p.Children.Add(_farmEditor);

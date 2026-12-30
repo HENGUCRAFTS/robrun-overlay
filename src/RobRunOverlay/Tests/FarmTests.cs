@@ -37,6 +37,57 @@ internal static class FarmTests
             check("farm timer: harvest all starts every planted slot", ok && f.LastHarvest == t0, string.Join(" | ", b.PlantedAt));
         }
 
+        // A harvest noticed on screen: a bar that fills up and goes away. Looks are 0.4 s apart.
+        {
+            int Count(params double?[] looks) { var w = new HarvestWatch(); int n = 0; for (int i = 0; i < looks.Length; i++) if (w.Feed(looks[i], t0.AddSeconds(i * 0.4))) n++; return n; }
+            double?[] full = { 0.05, 0.13, 0.21, 0.29, 0.37, 0.45, 0.53, 0.61, 0.69, 0.77, 0.85, 0.93 };
+            double?[] none = { null, null, null, null };
+            check("harvest seen: a full bar counts once", Count(none.Concat(full).Concat(none).ToArray()) == 1, "");
+            check("harvest seen: letting go halfway does not count", Count(full.Take(7).Concat(none).ToArray()) == 0, "");
+            check("harvest seen: a missed look in the middle is fine", Count(full.Take(5).Append(null).Append(null).Concat(full.Skip(7)).Concat(none).ToArray()) == 1, "");
+            check("harvest seen: two bushes without a pause are two", Count(full.Concat(full).Concat(none).ToArray()) == 2, Count(full.Concat(full).Concat(none).ToArray()).ToString());
+            check("harvest seen: unreadable bar, long enough on screen", Count(Enumerable.Repeat<double?>(0, 12).Concat(none).ToArray()) == 1 && Count(Enumerable.Repeat<double?>(0, 5).Concat(none).ToArray()) == 0, "");
+
+            var game = new Rectangle(0, 0, 1920, 1080);
+            OcrLine L(string text, int cx) => new(text, new Rectangle(cx - 60, 700, 120, 30), 30);
+            check("harvest seen: the word is told from the menu choice", HarvestWatch.Word(new() { L("HARVEST", 965) }, game) != null
+                && HarvestWatch.Word(new() { L("Harvest", 965) }, game) == null && HarvestWatch.Word(new() { L("HARVEST", 500) }, game) == null
+                && HarvestWatch.Word(new() { L("HARVEST", 965), L("Modification", 965) }, game) == null && HarvestWatch.Word(new() { L("Not ready to harvest", 965) }, game) == null, "");
+            using var bmp = new Bitmap(800, 300);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.FromArgb(70, 45, 85));
+                g.FillRectangle(new SolidBrush(Color.FromArgb(110, 95, 120)), 231, 145, 338, 8);
+                g.FillRectangle(Brushes.White, 231, 145, 203, 8);
+            }
+            double fill = HarvestWatch.Fill(bmp, new Point(500, 600), new Rectangle(840, 700, 120, 30));
+            check("harvest seen: bar read", Math.Abs(fill - 0.6) < 0.04, fill.ToString("0.00"));
+        }
+
+        // Which tables a noticed harvest restarts: the due ones, not the ones still growing.
+        {
+            var f = new FarmState { Version = 3, GrowMinutes = 60 };
+            var a = Table("Table 1", G, G); var b = Table("Table 2", P); var c = Table("Table 3", G);
+            f.Tables.AddRange(new[] { a, b, c });
+            FarmTimer.HarvestTable(f, a, t0.AddMinutes(-61)); FarmTimer.HarvestTable(f, b, t0.AddMinutes(-55)); FarmTimer.HarvestTable(f, c, t0.AddMinutes(-20));
+            var round = new HashSet<FarmTable>(); var last = DateTime.MinValue;
+            var h1 = FarmTimer.HarvestSeen(f, round, last, t0, out bool first1);
+            check("harvest seen: due tables start, a growing one is left alone", first1 && h1.Count == 2 && Near(a.PlantedAt[0], t0) && Near(b.PlantedAt[0], t0) && Near(c.PlantedAt[0], t0.AddMinutes(-20)), string.Join(",", h1.Select(x => x.Name)));
+            FarmTimer.HarvestSeen(f, round, t0, t0.AddMinutes(1), out bool first2);
+            check("harvest seen: same visit moves them to the last harvest", !first2 && Near(a.PlantedAt[1], t0.AddMinutes(1)) && Near(c.PlantedAt[0], t0.AddMinutes(-20)) && f.HarvestLog.Count == 1, f.HarvestLog.Count.ToString());
+            var h3 = FarmTimer.HarvestSeen(f, round, t0.AddMinutes(1), t0.AddMinutes(42), out bool first3);
+            check("harvest seen: the next visit takes the table that is due then", first3 && h3.Count == 1 && h3[0] == c && Near(a.PlantedAt[0], t0.AddMinutes(1)), string.Join(",", h3.Select(x => x.Name)));
+
+            var g2 = new FarmState { Version = 3, GrowMinutes = 60 };
+            var d = Table("Table 1", G); var e2 = Table("Table 2", G); g2.Tables.AddRange(new[] { d, e2 });
+            FarmTimer.HarvestTable(g2, d, t0.AddMinutes(-40)); FarmTimer.HarvestTable(g2, e2, t0.AddMinutes(-10));
+            var h4 = FarmTimer.HarvestSeen(g2, new(), DateTime.MinValue, t0, out _);
+            check("harvest seen: nothing due, the most grown table it is", h4.Count == 1 && h4[0] == d && Near(e2.PlantedAt[0], t0.AddMinutes(-10)), "");
+            var u = new FarmState { Version = 3 }; u.Tables.Add(Table("Table 1", G, P));
+            check("harvest seen: a table never timed starts", FarmTimer.HarvestSeen(u, new(), DateTime.MinValue, t0, out _).Count == 1 && Near(u.Tables[0].PlantedAt[1], t0), "");
+            check("harvest seen: no tables, no crash", FarmTimer.HarvestSeen(new FarmState { Version = 3 }, new(), DateTime.MinValue, t0, out _).Count == 0, "");
+        }
+
         // Ready time with +26% (pump 14 + fan 12): 56 / 1.26 = 44.44 min.
         {
             var f = new FarmState { Version = 3, GrowMinutes = 56 };
