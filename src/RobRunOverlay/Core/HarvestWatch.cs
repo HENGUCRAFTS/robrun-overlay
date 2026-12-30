@@ -1,67 +1,102 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Imaging;
 using System.Linq;
-using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 namespace RobRunOverlay.Core;
 
 /// <summary>
-/// Notices a harvest by itself. While you harvest, the game shows a big HARVEST in the middle of the screen with a bar
-/// under it that fills in about 5 seconds. A bar that got (nearly) full before it went away is a harvest; one that
+/// Notices a harvest by itself. While you harvest a table, the game shows a small HARVEST low in the middle of the
+/// screen, with a bar under it that fills in 5 seconds; one bar takes the whole table. The table's own menu (Harvest,
+/// Open, Modification) stays up all the while. A bar that got (nearly) full before it went away is a harvest; one that
 /// stopped early is not. Pure logic: the engine feeds it what is on screen, the self-test feeds it sequences.
 /// </summary>
 public sealed class HarvestWatch
 {
     /// <summary>Reads are up to half a second apart, so the last one seen can be a good bit short of full.</summary>
     public const double Done = 0.75;
-    /// <summary>When the bar itself cannot be read: this long on screen is a finished harvest.</summary>
-    public static readonly TimeSpan LongEnough = TimeSpan.FromSeconds(3.8);
 
-    private DateTime? _start, _last;
     private double _max;
     private int _missed;
 
-    /// <summary>Text this size is missed now and then, at a different size for each reading scale: take turns, and one of them catches it.</summary>
-    public static readonly double[] Scales = { 1.0, 0.6, 0.8 };
-
-    public bool Active => _last != null;
+    public bool Active { get; private set; }
+    /// <summary>How far the last bar got, for the log.</summary>
+    public double Reached { get; private set; }
 
     /// <summary>One look at the screen: how full the bar is, 0 when only the word was read, null when it is not there. True when a harvest just finished.</summary>
-    public bool Feed(double? fill, DateTime now)
+    public bool Feed(double? fill)
     {
         if (fill is double f)
         {
-            // Straight on to the next bush: the bar starts over without going away.
+            // Straight on to the next table: the bar starts over without going away.
             bool next = _max >= Done && f > 0 && f < 0.5;
-            if (_last == null || next) { _start = now; _max = 0; }
-            _max = Math.Max(_max, f); _last = now; _missed = 0;
+            if (!Active || next) _max = 0;
+            Active = true; _missed = 0;
+            Reached = _max = Math.Max(_max, f);
             return next;
         }
-        if (_last == null || ++_missed < Scales.Length) return false;       // a missed read or two in the middle is not the end
-        bool done = _max >= Done || _last - _start >= LongEnough;
-        _start = _last = null; _max = 0; _missed = 0;
+        if (!Active || ++_missed < 3) return false;       // a missed read or two in the middle is not the end
+        bool done = _max >= Done;
+        Active = false; _max = 0; _missed = 0;
         return done;
     }
 
-    /// <summary>Where the word and its bar show up: the middle of the screen and down to the bottom, as the exact height is not known.</summary>
-    public static Rectangle Region(Rectangle game) =>
-        new(game.Left + game.Width * 24 / 100, game.Top + game.Height * 30 / 100, game.Width * 52 / 100, game.Height * 70 / 100);
+    /// <summary>Where the game writes HARVEST: always the same spot, just above the SHIPMENTS sign. Sizes follow the screen height.</summary>
+    public static Rectangle WordBox(Rectangle game)
+    {
+        double u = game.Height / 1080.0;
+        return new((int)(game.Left + game.Width / 2.0 - 35 * u), (int)(game.Top + 870.5 * u), (int)Math.Round(70 * u), (int)Math.Round(15 * u));
+    }
+
+    /// <summary>The word and its bar, with some room around them.</summary>
+    public static Rectangle Region(Rectangle game)
+    {
+        var r = WordBox(game);
+        r.Inflate(r.Width * 5 / 4, r.Height * 3);
+        return Rectangle.Intersect(r, game);
+    }
 
     /// <summary>
-    /// The HARVEST above the bar: capitals, centred. Not the "Harvest" choice in the table's menu, which sits
-    /// between other choices and is not in capitals.
+    /// One look at the spot, for <see cref="Feed"/>. The bar alone is enough once a harvest is being followed
+    /// (<paramref name="active"/>): on bright ground the word can be hard to read.
     /// </summary>
-    public static OcrLine? Word(List<OcrLine> lines, Rectangle game)
+    public static async Task<double?> Look(Ocr ocr, Bitmap shot, Point origin, Rectangle game, bool active)
     {
-        if (lines.Any(l => Regex.IsMatch(l.Upper, @"MODIFICAT|GROW\s*TABLE"))) return null;
-        return lines.FirstOrDefault(l =>
-        {
-            string t = l.Text.Trim();
-            return t.Length is >= 6 and <= 9 && !t.Any(char.IsLower) && Store.Levenshtein("HARVEST", t) <= 1
-                && Math.Abs(l.Box.Left + l.Box.Width / 2 - (game.Left + game.Width / 2)) < game.Width * 5 / 100;
-        });
+        var box = WordBox(game);
+        if (await ReadsHarvest(ocr, shot, origin, box)) return Fill(shot, origin, box);
+        return active && Fill(shot, origin, box) is > 0 and var bar ? bar : null;
     }
+
+    /// <summary>
+    /// Is HARVEST written there? Windows skips a short word standing alone, so it gets the word three times in a row,
+    /// black on white. Capitals only: the "Harvest" choice in the table's menu is not the bar.
+    /// </summary>
+    private static async Task<bool> ReadsHarvest(Ocr ocr, Bitmap shot, Point origin, Rectangle word)
+    {
+        var cut = word;
+        cut.Inflate(word.Width / 5, word.Height / 2);
+        cut.Offset(-origin.X, -origin.Y);
+        cut.Intersect(new Rectangle(Point.Empty, shot.Size));
+        if (cut.Width < 8 || cut.Height < 8) return false;
+        double z = 28.0 / word.Height;
+        int w = (int)(cut.Width * z), h = (int)(cut.Height * z);
+        using var line = new Bitmap(w * 3 + 40, h + 40, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(line))
+        using (var ink = new ImageAttributes())
+        {
+            const float k = 2.2f / 3;
+            ink.SetColorMatrix(new ColorMatrix(new[] { new[] { -k, -k, -k, 0, 0 }, new[] { -k, -k, -k, 0, 0 }, new[] { -k, -k, -k, 0, 0 }, new float[] { 0, 0, 0, 1, 0 }, new[] { 1.9f, 1.9f, 1.9f, 0, 1 } }));
+            g.Clear(Color.White);
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            for (int i = 0; i < 3; i++) g.DrawImage(shot, new Rectangle(20 + i * w, 20, w, h), cut.X, cut.Y, cut.Width, cut.Height, GraphicsUnit.Pixel, ink);
+        }
+        return IsHarvest((await ocr.ReadAsync(line, Point.Empty)).Select(l => l.Text));
+    }
+
+    public static bool IsHarvest(IEnumerable<string> lines) => lines.SelectMany(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+        .Any(t => t.Length is >= 6 and <= 8 && !t.Any(char.IsLower) && Store.Levenshtein("HARVEST", t) <= 1);
 
     /// <summary>
     /// How full the bar under the word is (0..1), 0 when no bar is found. The bar is centred under the word and about

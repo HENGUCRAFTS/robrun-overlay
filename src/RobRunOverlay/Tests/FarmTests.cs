@@ -39,20 +39,47 @@ internal static class FarmTests
 
         // A harvest noticed on screen: a bar that fills up and goes away. Looks are 0.4 s apart.
         {
-            int Count(params double?[] looks) { var w = new HarvestWatch(); int n = 0; for (int i = 0; i < looks.Length; i++) if (w.Feed(looks[i], t0.AddSeconds(i * 0.4))) n++; return n; }
+            int Count(params double?[] looks) { var w = new HarvestWatch(); int n = 0; for (int i = 0; i < looks.Length; i++) if (w.Feed(looks[i])) n++; return n; }
             double?[] full = { 0.05, 0.13, 0.21, 0.29, 0.37, 0.45, 0.53, 0.61, 0.69, 0.77, 0.85, 0.93 };
             double?[] none = { null, null, null, null };
             check("harvest seen: a full bar counts once", Count(none.Concat(full).Concat(none).ToArray()) == 1, "");
             check("harvest seen: letting go halfway does not count", Count(full.Take(7).Concat(none).ToArray()) == 0, "");
             check("harvest seen: a missed look in the middle is fine", Count(full.Take(5).Append(null).Append(null).Concat(full.Skip(7)).Concat(none).ToArray()) == 1, "");
-            check("harvest seen: two bushes without a pause are two", Count(full.Concat(full).Concat(none).ToArray()) == 2, Count(full.Concat(full).Concat(none).ToArray()).ToString());
-            check("harvest seen: unreadable bar, long enough on screen", Count(Enumerable.Repeat<double?>(0, 12).Concat(none).ToArray()) == 1 && Count(Enumerable.Repeat<double?>(0, 5).Concat(none).ToArray()) == 0, "");
+            check("harvest seen: two tables without a pause are two", Count(full.Concat(full).Concat(none).ToArray()) == 2, Count(full.Concat(full).Concat(none).ToArray()).ToString());
+            check("harvest seen: the word without a bar does not count", Count(Enumerable.Repeat<double?>(0, 20).Concat(none).ToArray()) == 0, "");
 
-            var game = new Rectangle(0, 0, 1920, 1080);
-            OcrLine L(string text, int cx) => new(text, new Rectangle(cx - 60, 700, 120, 30), 30);
-            check("harvest seen: the word is told from the menu choice", HarvestWatch.Word(new() { L("HARVEST", 965) }, game) != null
-                && HarvestWatch.Word(new() { L("Harvest", 965) }, game) == null && HarvestWatch.Word(new() { L("HARVEST", 500) }, game) == null
-                && HarvestWatch.Word(new() { L("HARVEST", 965), L("Modification", 965) }, game) == null && HarvestWatch.Word(new() { L("Not ready to harvest", 965) }, game) == null, "");
+            check("harvest seen: the word is told from the menu choice", HarvestWatch.IsHarvest(new[] { "HARVEST HARVBST" })
+                && !HarvestWatch.IsHarvest(new[] { "Harvest Harvest" }) && !HarvestWatch.IsHarvest(new[] { "SHIPMENTS" }) && !HarvestWatch.IsHarvest(new[] { "NOT READY TO HARV" }), "");
+
+            // The real layout, drawn: small word, bar under it, the table's menu still up.
+            var ocr = new Ocr();
+            foreach (int h in new[] { 1080, 1440 })
+            {
+                double u = h / 1080.0;
+                var game = new Rectangle(0, 0, h * 16 / 9, h);
+                double? See(string word, double bar, bool active)
+                {
+                    using var scene = new Bitmap(game.Width, game.Height);
+                    using (var g = Graphics.FromImage(scene))
+                    {
+                        g.Clear(Color.FromArgb(46, 34, 52));
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                        using var f = new Font("Arial", (float)(20.5 * u), FontStyle.Bold, GraphicsUnit.Pixel);
+                        using var mid = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center };
+                        g.ScaleTransform(0.75f, 1);
+                        g.DrawString(word, f, Brushes.WhiteSmoke, (float)(game.Width / 2.0 / 0.75), (float)(878.5 * u), mid);
+                        g.ResetTransform();
+                        g.DrawString("GROW TABLE\nHarvest\nOpen\nModification", f, Brushes.WhiteSmoke, (float)(1090 * u), (float)(620 * u));
+                        g.FillRectangle(Brushes.WhiteSmoke, (float)(game.Width / 2.0 - 99 * u), (float)(896 * u), (float)(197 * u * bar), (float)(5 * u));
+                    }
+                    var r = HarvestWatch.Region(game);
+                    using var shot = scene.Clone(r, scene.PixelFormat);
+                    return HarvestWatch.Look(ocr, shot, r.Location, game, active).GetAwaiter().GetResult();
+                }
+                var got = new[] { See("HARVEST", 0.3, false), See("HARVEST", 0.9, true), See("", 0.6, true), See("", 0.6, false), See("Harvest", 0, false), See("", 0, true) };
+                check($"harvest seen: read off a {h}p screen", got[0] is > 0.24 and < 0.36 && got[1] is > 0.84 and < 0.96 && got[2] is > 0.54 and < 0.66 && got[3] == null && got[4] == null && got[5] == null,
+                    string.Join(" ", got.Select(x => x?.ToString("0.00") ?? "-")));
+            }
             using var bmp = new Bitmap(800, 300);
             using (var g = Graphics.FromImage(bmp))
             {

@@ -63,7 +63,7 @@ public sealed class Engine
     private bool _cashOnScreen;
     private int _farmHits;
     private readonly HarvestWatch _harvest = new(); private readonly HashSet<FarmTable> _harvestRound = new();
-    private DateTime _harvestLook = DateTime.MinValue, _harvestAt = DateTime.MinValue; private int _harvestNo, _harvestLooks;
+    private DateTime _harvestLook = DateTime.MinValue, _harvestAt = DateTime.MinValue; private int _harvestNo;
     private List<SlotRead> _growRead = new();
     private FarmTable? _lastTable; private DateTime _growAt = DateTime.MinValue; private string _growKey = "";
     private List<BoostTile> _boosts = new(); private DateTime _boostAt = DateTime.MinValue;
@@ -179,7 +179,7 @@ public sealed class Engine
             }
         }
         // In your own grow room: watch for the HARVEST bar, so the timer starts without a key press.
-        if ((now < _farmUntil || _harvest.Active) && now - _harvestLook > TimeSpan.FromMilliseconds(350))
+        if ((now < _farmUntil || _farmHits > 0 || _harvest.Active) && now - _harvestLook > TimeSpan.FromMilliseconds(350))
         {
             _harvestLook = now;
             await WatchHarvest(game);
@@ -641,7 +641,9 @@ public sealed class Engine
     private async Task ScanFarm(Rectangle game)
     {
         _farmHits = await SeesOwnFarm(game) ? _farmHits + 1 : 0;
-        if (_farmHits >= 2) _farmUntil = DateTime.Now.AddSeconds(15);
+        if (_farmHits < 2) return;
+        if (DateTime.Now > _farmUntil) Log.Write("farm: in your grow room");
+        _farmUntil = DateTime.Now.AddSeconds(15);
     }
 
     /// <summary>
@@ -659,16 +661,17 @@ public sealed class Engine
         return ScreenReader.AtHome(await _ocr.ReadAsync(shot, strip.Location, 2.0));
     }
 
-    /// <summary>One look for the HARVEST bar in the middle of the screen.</summary>
+    /// <summary>One look for the HARVEST bar.</summary>
     internal async Task WatchHarvest(Rectangle game)
     {
-        double? fill = null;
+        double? fill;
         var region = HarvestWatch.Region(game);
-        using (var shot = GrabScreen(region))
-            if (HarvestWatch.Word(await _ocr.ReadAsync(shot, region.Location, HarvestWatch.Scales[_harvestLooks++ % HarvestWatch.Scales.Length]), game) is { } word) fill = HarvestWatch.Fill(shot, region.Location, word.Box);
+        using (var shot = GrabScreen(region)) fill = await HarvestWatch.Look(_ocr, shot, region.Location, game, _harvest.Active);
         var now = DateTime.Now;
         if (fill != null) _farmUntil = now.AddSeconds(15);
-        if (_harvest.Feed(fill, now)) OnHarvestSeen(now);
+        bool was = _harvest.Active;
+        if (_harvest.Feed(fill)) OnHarvestSeen(now);
+        else if (was && !_harvest.Active) Log.Write($"farm: harvest bar stopped at {_harvest.Reached * 100:0}%, not counted");
     }
 
     private void OnHarvestSeen(DateTime now)

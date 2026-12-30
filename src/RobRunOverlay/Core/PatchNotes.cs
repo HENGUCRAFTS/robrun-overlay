@@ -13,6 +13,8 @@ public static class PatchNotes
 
     public static readonly IReadOnlyList<Note> All = new Note[]
     {
+        new("0.2.7", new(2026, 12, 30),
+            "Fixed the weed timer not starting by itself when you harvest"),
         new("0.2.6", new(2026, 12, 30),
             "This window now opens when you start the overlay",
             "Added patch notes",
