@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ROB RUN overlay</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="A free, open source overlay for ROB RUN on Windows that keeps track of all the important stuff. Hover a key to see what it opens and what to bring, track your money each session and time your weed farm.">
+<meta property="og:title" content="ROB RUN overlay">
+<meta property="og:description" content="A free, lightweight tool to keep track of all the important stuff: keys, money, collections and your weed farm.">
+<meta property="og:image" content="https://hengucrafts.github.io/robrun-overlay/img/share.jpg">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#13100d">
+<link rel="icon" href="img/icon.png">
+<style>
+:root{
+  --bg:#13100d;--s1:#1e1915;--s2:#2b241f;--line:#ffffff17;--text:#f5f0e9;--dim:#c6bcaf;
+  --lime:#d4f53c;--ink:#14161a;--lamp:#eeb06a;
+  --green:#6fe04a;--purple:#c184ff;--gold:#f2b63a;--red:#ff7166;
+  --app:#14161a;--app2:#1e2126;--apptext:#eeeff1;--appdim:#a3a9b1;--good:#7de06a;--bad:#ff6b5e;
+  --ui:Bahnschrift,"DIN Alternate","Roboto Condensed","Segoe UI",sans-serif;
+  --gut:max(20px,4vw)}
+*{box-sizing:border-box;min-width:0}
+html{scrollbar-color:#574b41 var(--bg);scroll-behavior:smooth;scroll-padding-top:32px;color-scheme:dark;background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--text);font:17px/1.6 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,h4,p,ul,ol,dl,dd,figure{margin:0;padding:0}ul,ol{list-style:none}
+h1,h2,h3,.btn,.brand{font-family:var(--ui);font-weight:700;font-stretch:80%;text-wrap:balance}
+h1{font-size:clamp(40px,5.3vw,78px);line-height:1;letter-spacing:-.012em}
+h2{font-size:clamp(34px,4vw,56px);line-height:1.04;letter-spacing:-.008em}
+h3{font-size:26px;line-height:1.15}
+a{color:inherit}img{display:block;max-width:100%;height:auto}
+:focus-visible{outline:3px solid var(--lime);outline-offset:3px;border-radius:6px}
+.in{width:min(1240px,100% - 2*var(--gut));margin-inline:auto}
+.lead{font-size:clamp(18px,1.4vw,20px);color:var(--dim);max-width:33em;text-wrap:pretty}
+.dimt{color:var(--dim)}.small{font-size:15px;color:var(--dim)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:12px;min-height:60px;padding:0 30px;border-radius:12px;background:var(--lime);color:var(--ink);font-size:22px;text-decoration:none;box-shadow:inset 0 1px #ffffff80,0 14px 34px -14px #d4f53c73;transition:transform .15s,background .15s}
+.btn:hover{transform:translateY(-2px);background:#e0fb5c}.btn svg{width:20px;height:20px}
+kbd{font:500 .88em var(--ui);background:var(--s2);color:var(--text);border:1px solid #ffffff26;border-bottom-width:3px;border-radius:7px;padding:3px 9px;white-space:nowrap}
+
+/* top */
+.top{position:relative;isolation:isolate}
+.top::before{content:"";position:absolute;z-index:-1;inset:0 0 auto;height:860px;background:linear-gradient(90deg,#13100df2 8%,#13100d99 55%,#13100d5c),url(img/glow.webp) center/100% 100%;-webkit-mask:linear-gradient(#000 35%,#0000);mask:linear-gradient(#000 35%,#0000)}
+nav{display:flex;align-items:center;gap:32px;padding-block:20px}
+.brand{display:flex;align-items:center;gap:12px;min-height:44px;font-size:21px;text-decoration:none;margin-right:auto}
+.brand img{width:36px;height:36px;border-radius:9px}
+nav a:not(.brand){font-size:16px;text-decoration:none;color:#ddd5ca;min-height:44px;display:inline-flex;align-items:center}
+nav a:not(.brand):hover{color:var(--lime)}
+.pitch{padding-block:clamp(24px,2.4vw,36px) clamp(32px,2.8vw,40px)}
+.pitch h1{max-width:13.6em}
+.pitch>div{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:24px 48px;margin-top:28px}
+.get{display:flex;flex-wrap:wrap;align-items:center;gap:16px}.note{flex:0 0 100%;margin:0}
+.btn.line{background:#13100d80;color:var(--text);box-shadow:inset 0 0 0 1px #ffffff5c}.btn.line:hover{background:#ffffff1f}
+.film{width:min(1280px,94vw,calc((100vh - 120px)*16/9));max-width:none;max-height:none;margin:auto;padding:0;border:0;background:none;color:var(--text);overflow:visible}
+.film::backdrop{background:#0a0806eb}.film video{display:block;width:100%;height:auto;aspect-ratio:16/9;border-radius:14px;background:#000}
+.film button{display:block;margin:0 0 10px auto;min-height:44px;padding:0 20px;border:0;border-radius:10px;background:#ffffff1f;color:inherit;font:600 18px var(--ui);cursor:pointer}.film button:hover{background:#ffffff38}
+
+/* the scene */
+.hint{position:absolute;z-index:1;top:1.6%;left:16.8%;padding:7px 16px;border-radius:9px;background:var(--text);color:var(--ink);font-size:16px;font-weight:600;line-height:1.35}
+.scene{position:relative;width:min(1400px,100% - 2*max(16px,2.4vw));margin-inline:auto;aspect-ratio:1630/760;border-radius:20px;background:#2a221a url(img/scene.webp) center/cover;box-shadow:0 0 0 1px #ffffff1f,0 50px 90px -40px #000,0 0 140px -30px #eeb06a4d;font-family:var(--ui)}
+.scene::before{content:"";position:absolute;inset:0;border-radius:inherit;background:linear-gradient(#0000 62%,#13100dd9),#13100d38}
+.pill{position:absolute;z-index:1;top:1.4%;right:1.2%;display:flex;gap:4px 18px;padding:7px 18px;border-radius:99px;background:#14161af2;border:1px solid #fff3;font-size:16px;line-height:1.3;color:var(--apptext)}
+.pill span{color:var(--appdim);font-size:14px;margin-right:6px}.pill b{font-weight:600}.up{color:var(--good)}
+.cells h2{display:none}
+.cells button{--c:var(--green);position:absolute;left:calc(var(--x)*100%/1630);top:calc(var(--y)*100%/760);width:calc(var(--w)*100%/1630);height:calc(77*100%/760);padding:0;border:0;border-radius:5px;background:center/cover;background-image:var(--pic);cursor:pointer;box-shadow:0 0 0 2px #ffffffb3,0 0 18px color-mix(in srgb,var(--c) 70%,#0000);transition:box-shadow .15s}
+.cells button:hover{box-shadow:0 0 0 2px #fff,0 0 26px var(--c)}
+.cells button[aria-pressed=true]{box-shadow:0 0 0 3px var(--lime),0 0 28px #d4f53c80}
+.pop{pointer-events:none;--G:272px;--C:326px}
+.pop>*{position:absolute;box-shadow:0 18px 40px #000b}
+.game{width:var(--G);left:var(--gl);top:var(--gt);background:#3a3936;border-radius:4px;overflow:hidden;color:#f0efec;font-size:16px;line-height:1.3}
+.game h3{font-size:21px;font-style:italic;font-stretch:75%;text-transform:uppercase;padding:12px 18px 10px;color:var(--c);background:linear-gradient(color-mix(in srgb,var(--c) 46%,#1c1a1c),color-mix(in srgb,var(--c) 14%,#2b2a29))}
+.game p{padding:12px 18px 0}.game p b{color:#ffc838;font-weight:600}
+.game .cost{text-transform:uppercase;text-align:right;font-weight:600;font-stretch:75%;font-size:20px;padding:12px 18px 14px}
+.game i{display:block;height:8px;margin:14px 18px 0;border-radius:4px;background:#ffffff24}.game i:last-child{width:52%;margin:9px 18px 20px}
+.card{width:var(--C);left:var(--cl);top:var(--ct);background:#14161afa;border:1px solid #ffffff3d;border-radius:10px;overflow:hidden;color:var(--apptext);font-size:15.5px;line-height:1.4}
+.card::before,.timer::before{content:"";display:block;height:4px;background:linear-gradient(90deg,var(--c),#0000)}
+.card>div{padding:12px 18px 18px}
+.card header{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.card h3{font-size:22px;font-weight:600;font-stretch:87.5%}.card header span{color:var(--c);font-weight:600}
+.card hr,.timer hr{border:0;border-top:1px solid #ffffff26;margin:10px 0}
+.card .row{display:flex;justify-content:space-between;color:var(--appdim)}.card .row b{color:var(--lime);font-weight:600}
+.card h4{font-size:17px;font-weight:600}
+.card dt{color:var(--appdim);font-size:14px;margin-top:10px}.card dd{margin-top:3px}
+.card .tip{color:var(--appdim);margin-top:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;margin:2px 5px 3px 0;border-radius:5px;font:500 15px/1.35 var(--ui);background:#4da6ff2b;border:1px solid #4da6ff80;color:var(--apptext)}
+.chip img{height:21px;width:auto;border-radius:3px}
+.chip.key{background:color-mix(in srgb,var(--c) 20%,#0000);border-color:color-mix(in srgb,var(--c) 60%,#0000)}
+.chip.drill{background:#f2b63a2b;border-color:#f2b63a80}
+.under{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 32px;margin-top:20px}
+
+section{padding-block:clamp(72px,8.4vw,128px)}
+
+/* keys */
+.keys{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.25fr);grid-template-rows:auto auto;gap:16px;margin-top:44px}
+.keys li{position:relative;padding:28px;border-radius:18px;background:radial-gradient(130% 90% at 50% 125%,color-mix(in srgb,var(--c) 42%,#0000),#0000 78%),var(--s1);border:1px solid var(--line);display:flex;flex-direction:column}
+.keys .tall{grid-row:span 2}
+.keys .tall img{width:168px;aspect-ratio:1;object-fit:cover;border-radius:12px;margin:12px auto 44px;box-shadow:0 0 0 1px color-mix(in srgb,var(--c) 55%,#0000),0 16px 50px -8px color-mix(in srgb,var(--c) 45%,#0000)}
+.keys h3{color:var(--c);font-size:28px;margin-top:auto}
+.keys p{color:var(--text);margin:6px 0 16px}
+.keys div{display:flex;flex-wrap:wrap}
+
+/* farm */
+.farm{position:relative;isolation:isolate;padding-block:clamp(96px,10vw,152px)}
+.farm::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#150c1cd1,#150c1c8c 45%,#150c1c1a),url(img/farm.webp) 60% 40%/cover;-webkit-mask:var(--fade);mask:var(--fade);--fade:linear-gradient(#0000,#000 20%,#000 76%,#0000)}
+.farm .in{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:48px;align-items:end}
+.farm .lead{margin-top:20px;color:#d9cfdc}
+.timer{--c:var(--lime);background:#14161af5;border:1px solid #ffffff3d;border-radius:14px;overflow:hidden;box-shadow:0 30px 60px -20px #000;color:var(--apptext);font-family:var(--ui)}
+.timer>div{padding:16px 24px 24px}
+.timer h3{font-size:20px;font-weight:600;color:var(--lime)}.timer p{color:var(--appdim);font-size:16px;line-height:1.4}
+.timer output{display:block;font-size:64px;line-height:1.1;font-weight:600;font-stretch:80%;font-variant-numeric:tabular-nums}
+.timer button{font:600 18px var(--ui);min-height:52px;width:100%;margin-top:18px;border:0;border-radius:10px;background:var(--lime);color:var(--ink);cursor:pointer}
+.timer button:hover{background:#e0fb5c}
+.table{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,6fr) minmax(0,2fr);gap:12px 32px;padding:20px 24px 24px;border-radius:16px;background:#1a161dd9;border:1px solid var(--line)}
+.table h3{font-size:19px;margin-bottom:12px}
+.tiles{display:grid;grid-template-columns:repeat(var(--n),minmax(0,1fr));gap:8px}
+.tiles div{position:relative}.tiles img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:8px}
+.tiles i{position:absolute;inset:auto 9% 7%;height:5px;border-radius:3px;background:#0009}.tiles i::after{content:"";display:block;height:100%;width:var(--p);background:#fff;border-radius:3px}
+.tiles b{position:absolute;right:6px;bottom:6px;padding:1px 7px;border-radius:5px;background:#14161ae6;font:600 15px var(--ui);color:var(--good)}
+
+/* uneven grid */
+.bento{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:16px}
+.box{border-radius:20px;background:var(--s1);border:1px solid var(--line);padding:clamp(22px,2.6vw,36px);overflow:hidden}
+.box p{color:var(--dim);margin-top:10px;max-width:34em}
+.box h3{font-size:clamp(26px,2.4vw,34px)}
+.money{grid-column:span 7;background:radial-gradient(80% 70% at 100% 0,#eeb06a24,#0000),var(--s1);padding-bottom:0;display:flex;flex-direction:column}
+.sets{grid-column:span 5;background:radial-gradient(90% 60% at 50% 100%,#f2b63a24,#0000),var(--s1)}
+.stay{grid-column:span 5;display:flex;flex-direction:column}
+.short{grid-column:span 7}
+.app{font-family:var(--ui);color:var(--apptext);line-height:1.35}
+.sess{flex:1;margin-top:28px;background:var(--app);border:1px solid #ffffff26;border-bottom:0;border-radius:14px 14px 0 0;padding:20px 20px 10px;box-shadow:0 -20px 60px -20px #000}
+.sess dl{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.sess dl div{background:var(--app2);border-radius:10px;padding:12px 14px}
+.sess dt{color:var(--appdim);font-size:15px}.sess dd{font-size:25px;font-weight:600;font-stretch:87.5%}
+.crash{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;margin:10px 0;padding:14px;border-radius:10px;background:var(--app2)}
+.crash b{font-weight:600}.crash span{border:1px solid #d4f53c73;color:var(--lime);border-radius:8px;padding:7px 14px;white-space:nowrap}
+.sess li{display:grid;grid-template-columns:64px 1fr auto;padding:16px 14px;border-top:1px solid #ffffff14}
+.sess li:first-child{border:0}.sess time{color:var(--appdim)}.down{color:var(--bad)}
+.set{display:grid;grid-template-columns:76px 1fr;gap:6px 16px;align-items:center;margin-top:12px;padding:14px;border-radius:14px;background:var(--app);border:1px solid #ffffff1f}
+.set.on{border-color:#f2b63a99;box-shadow:0 0 34px -10px #f2b63a99;}
+.sets p+.set{margin-top:26px}
+.set img{width:76px;height:76px;object-fit:cover;border-radius:8px}.set.on img{box-shadow:0 0 0 2px var(--gold),0 0 20px #f2b63a80}
+.set b{font-weight:600;font-size:18px}.set em{font-style:normal;color:var(--gold);font-weight:600}
+.set small{display:block;font-size:15px;color:var(--appdim);margin-top:2px}
+.wig{display:flex;gap:10px;align-items:flex-start;margin:0 0 auto;padding-bottom:32px}
+.wig>*{border-radius:8px}
+.wig .t{position:relative;flex:0 0 84px}.wig .t img{width:84px;border-radius:8px;box-shadow:0 0 0 2px #ffffffb3}
+.wig svg{position:absolute;left:40px;top:44px;width:26px;height:26px;filter:drop-shadow(0 2px 3px #000);animation:wig 3.6s ease-in-out infinite}
+@keyframes wig{0%,55%,100%{transform:none}8%{transform:translate(11px,-9px)}16%{transform:translate(-13px,5px)}24%{transform:translate(14px,8px)}32%{transform:translate(-8px,-12px)}40%{transform:translate(8px,3px)}}
+.wig .a,.wig .o{flex:1;font:600 16px/1.3 var(--ui);overflow:hidden}
+.wig .a{background:#3a3936;color:var(--purple);font-style:italic}.wig .o{background:var(--app);border:1px solid #ffffff33;}
+.wig .a,.wig .o{max-width:190px}
+.wig .a::before,.wig .o::before{content:attr(data-t);display:block;padding:8px 12px}
+.wig .a::before{background:linear-gradient(#5b4070,#33302f)}
+.wig .o::before{border-top:3px solid var(--purple)}
+.wig u{display:block;height:7px;border-radius:4px;background:#ffffff26;margin:10px 12px}.wig u+u{width:55%;margin-bottom:16px;margin-top:0}
+.short ul{margin-top:18px}
+.short li{display:flex;align-items:center;justify-content:space-between;gap:8px 24px;padding:15px 0;border-top:1px solid var(--line)}
+.short li:first-child{border:0}.short li:last-child{padding-bottom:0}
+.short kbd{font-size:18px;padding:6px 14px}
+
+/* install */
+.install{background:linear-gradient(#0000,#1e1915 18%,#1e1915 82%,#0000)}
+.install .in{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:32px clamp(40px,7vw,104px)}
+.install .lead{margin:18px 0 28px}
+.steps{counter-reset:s}
+.steps li{counter-increment:s;display:grid;grid-template-columns:52px 1fr;column-gap:24px;padding-bottom:36px;position:relative}
+.steps li::before{content:counter(s);grid-row:span 2;width:52px;height:52px;border-radius:50%;display:grid;place-items:center;background:var(--s2);border:1px solid #ffffff2b;color:var(--lamp);font:700 24px var(--ui)}
+.steps li:not(:last-child)::after{content:"";position:absolute;left:26px;top:60px;bottom:8px;width:1px;background:#ffffff2b}
+.steps li:last-child{padding-bottom:0}
+.steps h3{padding-top:11px}.steps p{color:var(--dim);margin-top:8px}.steps b{color:var(--text);font-weight:600}
+
+/* questions */
+.qa{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:40px clamp(28px,4vw,56px);margin-top:40px}
+.qa h3{font-size:24px}.qa p{color:var(--dim);margin-top:10px}
+
+/* end */
+.end{position:relative;isolation:isolate;padding-block:clamp(140px,16vw,250px);overflow:clip}
+.end::before{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(90deg,#13100d4d,#13100d1a 38%,#13100dd9 64%,#13100dd9),url(img/stairs.webp) 0 60%/cover;-webkit-mask:var(--fade);mask:var(--fade);--fade:linear-gradient(#0000,#000 24%,#000 82%,#0000)}
+.end .in>div{width:min(500px,100%);margin-left:auto}
+.end .btn{margin:28px 0 16px}
+.end a:not(.btn){display:inline-flex;align-items:center;min-height:44px}
+footer{padding:48px 0 40px;font-size:16px;color:var(--dim);border-top:1px solid var(--line)}
+footer .in{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:28px 64px;align-items:start}
+footer a{color:var(--text);text-underline-offset:4px}footer a:hover{color:var(--lime)}
+.made b{display:block;font:700 24px/1.3 var(--ui);font-stretch:80%;color:var(--text)}.made a,.reach a{display:inline-flex;align-items:center;min-height:44px}
+.reach{display:flex;flex-wrap:wrap;gap:0 28px;align-items:center}.reach h2{flex-basis:100%;color:var(--text);font-size:24px;line-height:1.3;margin:0}
+footer p{grid-column:1/-1;margin:0;padding-top:20px;border-top:1px solid var(--line);font-size:15px}
+@media(max-width:900px){footer .in{grid-template-columns:minmax(0,1fr)}}
+
+@media(max-width:1259px){.pop{--G:230px;--C:280px}.game h3{font-size:19px;padding-inline:14px}.game p,.game .cost{padding-inline:14px}.card>div{padding-inline:14px}.card h3{font-size:20px}}
+@media(max-width:1059px){
+  .scene{aspect-ratio:auto;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;align-items:start;padding:20px;background:#2a221a url(img/lamp.webp) 0 0/cover}
+  .scene::before{background:linear-gradient(#13100d26,#13100db3)}
+  .pill{position:relative;inset:auto;grid-area:1/2;justify-self:end;white-space:nowrap}
+  .hint{position:relative;inset:auto;grid-area:1/1;justify-self:start}
+  .cells{position:relative;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:16px;border-radius:12px;background:#2b2926eb;border:1px solid var(--line)}
+  .cells h2{display:block;grid-column:1/-1;font-size:20px;font-style:italic;font-stretch:75%;text-transform:uppercase}
+  .cells button{position:relative;inset:auto;width:auto;height:0;padding-bottom:100%}
+  .cells .wide{grid-column:span 2;padding-bottom:calc(50% - 4px)}
+  .pop{position:relative;display:grid;gap:12px;min-height:470px;align-content:start}
+  .pop>*{position:static;width:auto}
+}
+@media(max-width:900px){
+  .keys{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.keys .tall{grid-row:auto}
+  .farm .in,.install .in{grid-template-columns:minmax(0,1fr)}.farm .in{gap:32px}
+  .bento>*{grid-column:1/-1}
+  .qa{grid-template-columns:minmax(0,1fr)}
+  .tiles b{font-size:13px;right:3px;bottom:3px;padding:0 5px}
+  .end{padding-block:clamp(420px,80vw,620px) 72px}
+  .end::before{inset:0 0 auto;height:clamp(460px,84vw,640px);background:url(img/stairs.webp) 22% 0/cover;--fade:linear-gradient(#0000,#000 18%,#000 62%,#0000)}
+  .end .in>div{margin:0;width:auto}
+}
+@media(max-width:620px){
+  body{font-size:16.5px}
+  nav a.x{display:none}
+  .get{flex-direction:column;align-items:stretch;gap:12px;width:100%;text-align:center}.btn{width:100%}.note{flex:none}
+  .scene{grid-template-columns:minmax(0,1fr);padding:14px}
+  .hint{grid-area:auto;order:0;justify-self:stretch;text-align:center}.pill{grid-area:auto;justify-self:stretch;justify-content:center;gap:4px 14px;padding-inline:10px;font-size:15px}.pill span{font-size:13px;margin-right:4px}
+  .pop{min-height:500px}
+  .keys{grid-template-columns:minmax(0,1fr)}.keys li{padding:22px}
+  .keys .tall{display:grid;grid-template-columns:92px 1fr;column-gap:20px;align-content:center}
+  .keys .tall img{width:92px;margin:0;grid-row:span 3}
+  .table{grid-template-columns:minmax(0,1fr);padding:18px}.table .plants,.table .boost{--n:3!important}
+  .sess{padding:12px 12px 0}.sess dl{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  .crash{flex-direction:column;align-items:flex-start}
+  .short li{flex-direction:column;align-items:flex-start}
+  .steps li{column-gap:18px}
+}
+@media(prefers-reduced-motion:reduce){*,*::before{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="down" viewBox="0 0 20 20"><path fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" d="M10 3v10m-4.5-4 4.5 4 4.5-4M3 17h14"/></symbol>
+  <symbol id="play" viewBox="0 0 20 20"><path fill="currentColor" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M6 4v12l10-6z"/></symbol>
+</svg>
+
+<div class="top" id="top">
+<nav class="in" aria-label="Main">
+  <a class="brand" href="#top"><img src="img/icon.png" alt="" width="36" height="36">ROB RUN overlay</a>
+  <a class="x" href="#features">What it does</a><a class="x" href="#install">Install</a><a class="x" href="#questions">Questions</a><a class="x" href="#contact">Contact</a>
+</nav>
+<main>
+<header class="in pitch">
+  <h1>A free, lightweight, open source tool to keep track of all the important stuff</h1>
+  <div>
+    <p class="lead">An overlay for ROB RUN. Hover a key to see what it opens and what to bring, watch your money add up and know when your weed is ready.</p>
+    <div class="get"><a class="btn" href="https://github.com/HENGUCRAFTS/robrun-overlay/releases/latest/download/RobRunOverlay-win-Setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a><a class="btn line" id="watch" href="video/trailer.mp4"><svg aria-hidden="true"><use href="#play"/></svg>Watch the trailer</a><p class="small note">Windows 10 or newer, 83 MB. The trailer has flashing lights and sound.</p></div>
+  </div>
+</header>
+
+<div class="scene" role="group" aria-label="Try it: a stash from the game with the overlay on top">
+  <div class="pill"><div><span>Session</span><b>1h 14m</b></div><div><span>Net</span><b class="up">+$157.5k</b></div><div><span>Per hour</span><b>$127.7k</b></div></div>
+  <p class="hint">Try it: hover or tap a marked item</p>
+  <div class="cells" id="cells"><h2>Your stash</h2></div>
+  <div class="pop" id="pop"><div class="game" id="game"></div><div class="card" id="card" aria-live="polite"></div></div>
+</div>
+<div class="in under"><p>The grey box is the game’s, the dark card is the overlay’s.</p><p class="dimt">The session money and timers on this page are example numbers.</p></div>
+</main></div>
+
+<section id="features"><div class="in">
+  <h2>33 locks, already looked up</h2>
+  <p class="lead" style="margin-top:18px">Safes, rooms, vaults and the armory. The colour of the key tells you roughly what to pack. The card tells you exactly.</p>
+  <ul class="keys">
+    <li class="tall" style="--c:var(--green)"><img src="img/key-safe.webp" width="200" height="200" alt="A green safe key"><h3>Green</h3><p>One small safe.</p><div><span class="chip key">Nothing to bring</span></div></li>
+    <li class="tall" style="--c:var(--purple)"><img src="img/key-room.webp" width="200" height="197" alt="A purple room key"><h3>Purple</h3><p>A room.</p><div><span class="chip drill">Mini Drills</span></div></li>
+    <li style="--c:var(--gold)"><h3>Gold</h3><p>A big room.</p><div><span class="chip drill">Drills</span><span class="chip"><img src="img/usb.webp" width="160" height="130" alt="">USB Hacking Tool</span></div></li>
+    <li style="--c:var(--red)"><h3>Red ID card</h3><p>The best rooms.</p><div><span class="chip key">Check the card first</span></div></li>
+  </ul>
+</div></section>
+
+<section class="farm"><div class="in">
+  <div><h2>Know when your weed is ready</h2><p class="lead">Open your grow tables once and the overlay fills them in. Harvest as usual: the countdown starts by itself and stays on screen while you play.</p></div>
+  <div class="timer"><div><h3>Weed farm</h3><hr><p>Next harvest</p><output id="left" aria-live="off">35m 59s</output><p>The pump and fan make plants grow faster, and the timer knows it.</p><button type="button" id="harvest">I harvested everything</button></div></div>
+  <div class="table">
+    <div><h3>Your grow table</h3><div class="tiles plants" id="plants" style="--n:6"></div></div>
+    <div><h3>Boosts</h3><div class="tiles boost" style="--n:2"><div><img src="img/pump.webp" width="220" height="219" alt="Water pump"><b>+14%</b></div><div><img src="img/fan.webp" width="220" height="219" alt="Fan"><b>+12%</b></div></div></div>
+  </div>
+</div></section>
+
+<section><div class="in bento">
+  <div class="box money"><h3>See what a night really earned</h3><p>Fence sales and purchases are counted for you. If the game crashes, bring your last session back with one click.</p>
+    <div class="app sess">
+      <dl><div><dt>Time</dt><dd>1h 14m</dd></div><div><dt>Net</dt><dd class="up">+$157.5k</dd></div><div><dt>Per hour</dt><dd>$127.7k</dd></div><div><dt>Runs</dt><dd>2</dd></div></dl>
+      <div class="crash"><b>Crashed or closed by mistake?</b><span>Resume last session</span></div>
+      <ul><li><time>16:56</time>Fence: 9 items<b class="up">+$112k</b></li><li><time>16:34</time>Mini Drill<b class="down">-$3,000</b></li><li><time>16:15</time>Fence: 6 items<b class="up">+$48.5k</b></li></ul>
+    </div>
+  </div>
+  <div class="box sets"><h3>Stop selling the good stuff</h3><p>Switch on the sets you’re collecting. Their items light up gold when you hover them, so you know to keep them.</p>
+    <div class="app set on"><img src="img/gunpowder.webp" width="200" height="200" loading="lazy" alt=""><div><b>Refined Gunpowder Kit</b><small>Unique crate, <em>$500k</em></small><small>Also needs High-precision Stove and Joker’s Choice Deck</small></div></div>
+    <div class="app set on"><img src="img/comic.webp" width="400" height="195" loading="lazy" alt=""><div><b>DIGITAL SOUL Comic Book</b><small>Rare crate, <em>$150k</em></small><small>Also needs LACROCAS Perfume and Zipit Condoms</small></div></div>
+    <div class="app set"><img src="img/chronograph.webp" width="200" height="200" loading="lazy" alt=""><div><b>Ballistic Chronograph</b><small>Rare crate, <em>$150k</em></small><small>Set switched off, so no gold</small></div></div>
+  </div>
+  <div class="box stay"><div class="wig" aria-hidden="true"><div class="t"><img src="img/key-room.webp" width="200" height="197" alt=""><svg viewBox="0 0 24 24"><path fill="#fff" stroke="#14161a" stroke-width="1.5" d="M4 2l16 11-7 1.4L9.500 21z"/></svg></div><div class="a" data-t="ROOM KEY"><u></u><u></u></div><div class="o" data-t="Room Key"><u></u><u></u></div></div>
+    <h3>The card stays put</h3><p>As long as the game’s own item box is open, the card is too. Even if your mouse moves.</p></div>
+  <div class="box short"><h3>Three shortcuts to remember</h3>
+    <ul><li>Restart the weed timer by hand<kbd>Ctrl + Shift + F</kbd></li><li>Open the settings<kbd>Ctrl + Shift + O</kbd></li><li>Hide it all, or bring it back<kbd>Ctrl + Shift + H</kbd></li></ul></div>
+</div></section>
+
+<section class="install" id="install"><div class="in">
+  <div><h2>Up and running in three steps</h2>
+    <p class="lead">New versions download by themselves and go in the next time you start it, never in the middle of a game.</p>
+    <a class="btn" href="https://github.com/HENGUCRAFTS/robrun-overlay/releases/latest/download/RobRunOverlay-win-Setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a></div>
+  <ol class="steps">
+    <li><h3>Download and open it</h3><p>Windows may say it “protected your PC”, because the program isn’t signed. Click <b>More info</b>, then <b>Run anyway</b>.</p></li>
+    <li><h3>Set the game to borderless</h3><p>Pick borderless windowed mode, with the game in English. Nothing can show on top of exclusive fullscreen.</p></li>
+    <li><h3>Hover something</h3><p>Rest the mouse on an item and its card appears.</p></li>
+  </ol>
+</div></section>
+
+<section id="questions"><div class="in">
+  <h2>Good to know</h2>
+  <div class="qa">
+    <div><h3>Does it touch the game?</h3><p>No. It reads what’s on your screen, like a screenshot, and draws in its own window. It doesn’t open or change the game’s files or memory. The game’s makers haven’t approved it though, so use it at your own risk.</p></div>
+    <div><h3>Where does my data go?</h3><p>Nowhere. Your items, money and farm are saved on your own PC. It only goes online to look for updates on GitHub.</p></div>
+    <div><h3>How do I remove it?</h3><p>Uninstall it from Windows settings like any other program. Your saved data stays in case you come back.</p></div>
+  </div>
+</div></section>
+
+<section class="end"><div class="in"><div>
+  <h2>Ready for the next job?</h2>
+  <a class="btn" href="https://github.com/HENGUCRAFTS/robrun-overlay/releases/latest/download/RobRunOverlay-win-Setup.exe"><svg aria-hidden="true"><use href="#down"/></svg>Download for Windows</a><br>
+  <a href="https://github.com/HENGUCRAFTS/robrun-overlay/releases">All versions and what changed</a>
+</div></div></section>
+
+<footer id="contact"><div class="in">
+  <div class="made"><b>ROB RUN overlay</b><span>Made by <a href="https://genialmarketing.no/en/">GENIAL! Marketing</a></span></div>
+  <div class="reach"><h2>Contact</h2>
+    <a href="mailto:orjan@genialmarketing.no?subject=ROB%20RUN%20overlay">orjan@genialmarketing.no</a>
+    <a href="https://github.com/HENGUCRAFTS/robrun-overlay/issues">Report a problem</a>
+    <a href="https://github.com/HENGUCRAFTS/robrun-overlay">Source code on GitHub</a></div>
+  <p>A fan project. Not made by or connected to Kefir, who make ROB RUN and own the game pictures shown here.</p>
+</div></footer>
+
+<dialog class="film" id="film" aria-label="Trailer"><button type="button" id="shut">Close</button><video id="movie" src="video/trailer.mp4" width="1280" height="720" preload="none" controls playsinline></video></dialog>
+
+<script>
+{
+// Facts from the overlay's own key and collection lists; prices as shown in the game.
+// at = where the item sits in scene.webp (x, y, width); game/card = where the two boxes go: [left in picture px, plus this many game box widths, plus px, top in picture px, plus px]
+const items=[
+ {img:'comic',wide:1,c:'purple',name:'DIGITAL SOUL Comic Book',rarity:'Epic',opens:'Collection item, keep it',place:'Rare crate, $150k',also:['LACROCAS Perfume','Zipit Condoms'],at:[289,202,156],game:[445,0,10,202,-24],card:[445,1,20,202,0]},
+ {img:'key-room',c:'purple',name:'Room Key',rarity:'Epic',price:'$2,570',place:'Pharmacy, Sunny Beach',opens:'Opens a room',bring:[['key','Room Key'],['drill','1 Mini Drill'],['usb','1 USB Hacking Tool']],inside:'1 heavy safe, a computer and maybe medical supplies',says:'Opens the locked room in the <b>Pharmacy</b> in <b>Sunny Beach</b>.',at:[896,122,77],game:[896,-1,-10,122,-26],card:[973,0,10,122,-26]},
+ {img:'key-safe',c:'green',name:'Safe Key',rarity:'Uncommon',price:'$500',place:'Rusty Burgers Café, Downtown',opens:'Opens a safe',bring:[['key','Safe Key']],tip:'One small safe. Nothing else to bring.',says:'Opens the safe in the <b>Café</b> in <b>Downtown</b>.',at:[606,439,77],game:[683,0,10,439,0],card:[683,1,20,439,-140]},
+ {img:'gunpowder',c:'gold',name:'Refined Gunpowder Kit',rarity:'Legendary',opens:'Collection item, keep it',place:'Unique crate, $500k',also:['High-precision Stove','Joker’s Choice Deck'],at:[686,360,76],game:[762,0,10,360,-40],card:[762,1,20,360,-40]},
+ {img:'chronograph',c:'purple',name:'Ballistic Chronograph',rarity:'Epic',opens:'Collection item, keep it',place:'Rare crate, $150k',also:['Professional Gun Cleaning Kit','Professional Gun Grease'],at:[448,439,77],game:[448,-1,-10,439,-10],card:[762,0,10,439,-140]},
+];
+const $=id=>document.getElementById(id),cells=$('cells'),card=$('card'),game=$('game'),pop=$('pop');
+const small=matchMedia('(max-width:1059px)');
+cells.insertAdjacentHTML('beforeend',items.map((t,i)=>`<button type="button" data-i="${i}" class="${t.wide?'wide':''}" aria-pressed="false" aria-label="${t.name}, ${t.place}" style="--c:var(--${t.c});--x:${t.at[0]};--y:${t.at[1]};--w:${t.at[2]}"></button>`).join(''));
+const pics=()=>{for(const b of cells.querySelectorAll('button'))b.style.setProperty('--pic',small.matches?`url(img/${items[b.dataset.i].img}.webp)`:'none')};
+pics();small.addEventListener('change',pics);
+const spot=([x,n,dx,y,dy],l,t)=>{pop.style.setProperty(l,`calc(${x/16.3}% + ${n}*var(--G) + ${dx}px)`);pop.style.setProperty(t,`calc(${y/7.6}% + ${dy}px)`)};
+let now=-1;
+const show=i=>{
+  if(i===now)return;now=i;
+  const t=items[i];
+  for(const b of cells.querySelectorAll('button'))b.setAttribute('aria-pressed',b.dataset.i==i);
+  pop.style.setProperty('--c',`var(--${t.c})`);spot(t.game,'--gl','--gt');spot(t.card,'--cl','--ct');
+  game.innerHTML=`<h3>${t.name}</h3>${t.says?`<p>${t.says}</p><p class="cost">Price ~ ${t.price.replace(',','.')}</p>`:'<i></i><i></i>'}`;
+  card.innerHTML=`<div><header><h3>${t.name}</h3><span>${t.rarity}</span></header>${t.price?`<hr><div class="row">Fence price<b>${t.price}</b></div>`:''}<hr>
+  <dl><dt style="margin:0">${t.opens}</dt><dd><h4>${t.place}</h4></dd>${t.bring?`<dt>Bring</dt><dd>${t.bring.map(([k,n])=>`<span class="chip ${k}">${k==='usb'?'<img src="img/usb.webp" width="160" height="130" alt="">':''}${n}</span>`).join('')}</dd>`:''}${t.inside?`<dt>Inside</dt><dd>${t.inside}</dd>`:''}${t.also?`<dt>Still missing from this set</dt><dd>${t.also.map(n=>`<div>○ ${n}</div>`).join('')}</dd>`:''}</dl>${t.tip?`<p class="tip">${t.tip}</p>`:''}</div>`;
+};
+for(const e of ['pointerover','focusin','click'])cells.addEventListener(e,ev=>{const b=ev.target.closest('button');if(b)show(+b.dataset.i)});
+show(1);
+
+// The farm timer: 56 minutes, faster with the boosts.
+const full=Math.round(56*60/1.26),left=$('left'),plants=$('plants');
+let end=Date.now()+35.99*60000;
+plants.innerHTML=['green','green','green','green','purple','green'].map(c=>`<div><img src="img/plant-${c}.webp" width="220" height="235" alt="${c==='green'?'Green':'Purple'} plant"><i></i></div>`).join('');
+const tick=()=>{
+  const s=Math.max(0,Math.round((end-Date.now())/1000));
+  left.textContent=s?`${Math.floor(s/60)}m ${String(s%60).padStart(2,'0')}s`:'Ready';
+  plants.style.setProperty('--p',100-100*s/full+'%');
+};
+$('harvest').addEventListener('click',()=>{end=Date.now()+full*1000;tick()});
+tick();setInterval(tick,1000);
+
+// The trailer. Nothing is downloaded before the click; without a popup the link just opens the video.
+const film=$('film'),movie=$('movie');
+if(film.showModal){
+  $('watch').addEventListener('click',e=>{
+    if(e.ctrlKey||e.metaKey||e.shiftKey)return;
+    e.preventDefault();movie.poster='video/trailer.webp';movie.currentTime=0;film.showModal();movie.focus();movie.play().catch(()=>{});
+  });
+  film.addEventListener('close',()=>movie.pause());
+  $('shut').addEventListener('click',()=>film.close());
+  film.addEventListener('click',e=>{if(e.target===film)film.close()});
+}
+}
+</script>
+</body>
+</html>
