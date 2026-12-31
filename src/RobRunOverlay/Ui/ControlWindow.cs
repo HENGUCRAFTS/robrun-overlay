@@ -194,7 +194,10 @@ public sealed class ControlWindow : Window
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+O", "Open this window"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+H", "Hide or show the overlay"));
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+F", "Restart the farm timer by hand, if it missed a harvest"));
-        keys.Children.Add(Kit.Hotkey("Ctrl+Shift+L", "Show or hide the collection list"));
+        var listKey = new ContentControl { Focusable = false };
+        void ShowListKey() => listKey.Content = Kit.Hotkey(QuickKey.Fits(_s.Settings.ListKey) ? QuickKey.Name(_s.Settings.ListKey) : "Ctrl+Shift+L", "Show or hide the collection list");
+        ShowListKey(); listKey.IsVisibleChanged += (_, _) => ShowListKey();
+        keys.Children.Add(listKey);
         keys.Children.Add(Kit.Hotkey("Ctrl+Shift+S", "Open up the session pill"));
         keys.Children.Add(Adv(Kit.Hotkey("Ctrl+Shift+G", "Pin the farm panel")));
         keys.Children.Add(Adv(Kit.Hotkey("Ctrl+Shift+T", "Hide or show the harvest timer")));
@@ -575,7 +578,8 @@ public sealed class ControlWindow : Window
         var show = Sw(st.ShowCollections, v => st.ShowCollections = v);
         string Pays(string tier) => _s.Sets.FirstOrDefault(x => x.Tier == tier) is { Payout: > 0 } x ? $"Sets that pay {Fmt.Money(x.Payout)}." : "";
         p.Children.Add(Kit.Group(
-            Kit.Row("Show the list in game", NoBreak("What you still need, under the session bar. Ctrl+Shift+L turns it on and off."), show),
+            Kit.Row("Show the list in game", "What you still need, on the right side of your screen.", show),
+            Kit.Row("Key to show or hide it", "Works while you play, not in menus or chat. Click, then press a key. Backspace turns it off.", KeyPicker()),
             Kit.Row("Unique", Pays("Unique"), Sw(st.ShowTierUnique, v => st.ShowTierUnique = v)),
             Kit.Row("Special", Pays("Special"), Sw(st.ShowTierSpecial, v => st.ShowTierSpecial = v)),
             Kit.Row("Uncommon", Pays("Uncommon"), Sw(st.ShowTierUncommon, v => st.ShowTierUncommon = v)),
@@ -736,7 +740,32 @@ public sealed class ControlWindow : Window
         return row;
     }
 
-    /// <summary>Keeps a page's collection list switch right: Ctrl+Shift+L and the switch on the other page change it too.</summary>
+    /// <summary>A button with the list's key on it. Click it and the next key pressed becomes the key.</summary>
+    private FrameworkElement KeyPicker()
+    {
+        var host = new ContentControl { Focusable = false };
+        System.Windows.Input.KeyEventHandler? wait = null;
+        void Stop() { if (wait != null) PreviewKeyDown -= wait; wait = null; host.Content = Kit.Button(QuickKey.Name(_s.Settings.ListKey), Start); }
+        void Start()
+        {
+            Stop();
+            host.Content = Kit.Button("Press a key", Stop, primary: true);
+            Activate(); Focus();
+            PreviewKeyDown += wait = (_, e) =>
+            {
+                e.Handled = true;
+                if (e.Key == System.Windows.Input.Key.Escape) { Stop(); return; }
+                int vk = e.Key is System.Windows.Input.Key.Back or System.Windows.Input.Key.Delete ? 0 : System.Windows.Input.KeyInterop.VirtualKeyFromKey(e.Key);
+                if (vk != 0 && !QuickKey.Fits(vk)) return;       // not one that can be used: keep waiting
+                _s.Settings.ListKey = vk; _s.Save(); Stop();
+            };
+        }
+        Stop();
+        host.IsVisibleChanged += (_, _) => { if (!host.IsVisible) Stop(); };
+        return host;
+    }
+
+    /// <summary>Keeps a page's collection list switch right: its keys and the switch on the other page change it too.</summary>
     private void FollowHotkey(FrameworkElement page, Toggle show)
     {
         void Sync() { if (show.IsOn != _s.Settings.ShowCollections) show.IsOn = _s.Settings.ShowCollections; }
@@ -839,7 +868,7 @@ public sealed class ControlWindow : Window
             Kit.Row("Hover cards", "Value, sets and room info when you hover an item or key.", Sw(st.AutoHoverCard, v => st.AutoHoverCard = v)),
             Kit.Row("Session pill", "Time, net and $/hr in the top right corner.", Sw(st.ShowSessionPill, v => st.ShowSessionPill = v)),
             Kit.Row("Harvest timer", "Countdown to your next weed harvest, next to the pill.", Sw(st.ShowHarvestTimer, v => st.ShowHarvestTimer = v)),
-            Kit.Row("Collection list", NoBreak("What you still need for your sets, under the session bar. Ctrl+Shift+L."), list),
+            Kit.Row("Collection list", "What you still need for your sets, on the right side.", list),
             Kit.Row("Hide from recordings", "Keeps the overlay out of clips. Leave on: it helps the overlay read the screen.", Sw(st.HideFromCapture, v => st.HideFromCapture = v))));
 
         var scale = new Slider { Minimum = 0.8, Maximum = 1.5, Value = st.CardScale, Width = 180, TickFrequency = 0.05, IsSnapToTickEnabled = true };

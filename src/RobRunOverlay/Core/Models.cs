@@ -23,6 +23,8 @@ public sealed class Settings
     /// <summary>The collection shopping list on the HUD (Ctrl+Shift+L), and which tiers it shows. Off by default in 0.3.0 under its old name, which is not read any more.</summary>
     [System.Text.Json.Serialization.JsonPropertyName("CollectionList")]
     public bool ShowCollections { get; set; } = true;
+    /// <summary>The plain key that shows and hides that list in game, as a Windows key code. 0 = none.</summary>
+    public int ListKey { get; set; } = 0x4E;
     public bool ShowTierUnique { get; set; } = true;
     public bool ShowTierSpecial { get; set; } = true;
     public bool ShowTierUncommon { get; set; } = true;

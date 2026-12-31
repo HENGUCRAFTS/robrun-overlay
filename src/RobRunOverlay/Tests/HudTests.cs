@@ -50,15 +50,18 @@ internal static class HudTests
                 string name = $"hud {w}x{h}, panel {fh:0} list {lh:0}", got = at.ToString();
                 check(name + ": farm panel touches the left edge, list the right", at.Farm.X == 0 && at.List.Right == w, got);
                 check(name + ": bar fills the corner, no gap", at.Session.Right == w && at.Session.Top == 0 && at.Timer.Top == 0 && at.Timer.Right == at.Session.Left, got);
-                check(name + ": list right under the bar", at.List.Top > at.Session.Bottom && at.List.Top - at.Session.Bottom <= 10 * ui && !at.List.IntersectsWith(at.Farm), got);
+                check(name + ": list clear of the event message", at.List.Top >= 218 * hud && at.List.Top <= 230 * hud && at.List.Top > at.Session.Bottom && !at.List.IntersectsWith(at.Farm), got);
                 check(name + ": inside the screen", new[] { at.Session, at.Timer, at.Farm, at.List }.All(r => new Rect(screen).Contains(r)), got);
                 check(name + ": clear of the minimap and the team list", at.Farm.Top >= 220 * hud && at.Farm.Bottom <= HudLayout.TeamTop * hud + 1, got);
                 check(name + ": list full size", at.ListScale == 1, got);
             }
             var alone = HudLayout.Place(screen, ui, null, Sz(118.9, 30.2), null, Sz(280, 400));
             check($"hud {w}x{h}: list under the countdown when that is alone", alone.Farm.IsEmpty && alone.List.Right == w && alone.List.Top > alone.Timer.Bottom, alone.ToString());
+            var folded = HudLayout.Place(screen, ui, Sz(361.1, 330), Sz(118.9, 30.2), null, Sz(280, 400));
+            check($"hud {w}x{h}: list under the folded out session", folded.List.Top > folded.Session.Bottom && folded.List.Bottom <= h, folded.ToString());
+            double at0 = alone.List.Top;
             var bare = HudLayout.Place(screen, ui, null, null, null, Sz(280, 400));
-            check($"hud {w}x{h}: list alone takes the corner", bare.List.Top == 0 && bare.List.Right == w, bare.ToString());
+            check($"hud {w}x{h}: list alone stays under the event message", bare.List.Top == at0 && bare.List.Right == w, bare.ToString());
             check($"hud {w}x{h}: countdown alone takes the corner", alone.Session.IsEmpty && alone.Timer.Right == w, alone.ToString());
         }
         var silly = HudLayout.Place(new Size(1366, 768), 0.75, null, null, new Size(276, 700), new Size(280, 900));

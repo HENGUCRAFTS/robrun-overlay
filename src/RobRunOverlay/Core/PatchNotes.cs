@@ -13,6 +13,9 @@ public static class PatchNotes
 
     public static readonly IReadOnlyList<Note> All = new Note[]
     {
+        new("0.3.4", new(2026, 12, 31),
+            "The collection list sits below the random event message",
+            "New: press N to hide or show the list. Change the key on the Collections page"),
         new("0.3.3", new(2026, 12, 31),
             "Fenced money is at risk until you stash it",
             "Put it on your laundry table or in Lenny's stash and your net goes up",

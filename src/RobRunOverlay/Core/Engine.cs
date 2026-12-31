@@ -26,7 +26,9 @@ public sealed class Engine
     public event Action<HoverInfo?>? Hover;
     public event Action<bool>? FarmVisible;
     public event Action<bool>? ListAside;                 // a game screen is open where the collection list goes
+    public event Action? ListKey;                         // the list's own key was pressed
     public event Action<string>? Toast;
+    private readonly QuickKey _quick = new();
     public event Action? SessionChanged;
 
     public volatile bool Paused;
@@ -143,6 +145,7 @@ public sealed class Engine
         if (hwnd == IntPtr.Zero || Paused || Native.GetForegroundWindow() != hwnd)
         {
             GameRect?.Invoke(null); HideHover(); _menu = false;
+            _quick.Skip(Native.KeyHit(_s.Settings.ListKey), Native.KeyHit(0x0D));
             await Task.Delay(400);
             return;
         }
@@ -157,6 +160,9 @@ public sealed class Engine
         var center = new Point(game.Left + game.Width / 2, game.Top + game.Height / 2);
         bool nearCenter = Math.Abs(pos.X - center.X) < 4 && Math.Abs(pos.Y - center.Y) < 4;
         bool menu = _menu = shown || !nearCenter;
+
+        bool plain = !Native.KeyDown(0x10) && !Native.KeyDown(0x11) && !Native.KeyDown(0x12);
+        if (_quick.Press(Native.KeyHit(_s.Settings.ListKey), plain && !menu, Native.KeyHit(0x0D), Native.KeyHit(0x1B), DateTime.Now)) ListKey?.Invoke();
 
         bool e = Native.KeyDown(0x45), lb = Native.KeyDown(0x01);
         bool rb = Native.KeyDown(0x02);

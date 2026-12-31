@@ -80,11 +80,23 @@ public sealed class OverlayWindow : Window
             if (id == 2) { _userHidden = !_userHidden; _root.Visibility = _userHidden ? Visibility.Hidden : Visibility.Visible; }
             else if (id == 3) { _pillExpanded = !_pillExpanded; RefreshPanels(); }
             else if (id == 7) { _s.Settings.ShowHarvestTimer = !_s.Settings.ShowHarvestTimer; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowHarvestTimer ? "Harvest timer on" : "Harvest timer hidden (Ctrl+Shift+T to show)"); }
-            else if (id == 8) { _s.Settings.ShowCollections = !_s.Settings.ShowCollections; _s.Save(); RefreshPanels(); Toast(_s.Settings.ShowCollections ? (CollectionCard.View(_s) == null ? "Collection list on. Open your Collection Table to fill it." : "Collection list on") : "Collection list hidden (Ctrl+Shift+L to show)"); }
+            else if (id == 8) ToggleList(quick: false);
             HotKey?.Invoke(id);
             handled = true;
         }
         return IntPtr.Zero;
+    }
+
+    /// <param name="quick">By its own key: no message when the list is simply back.</param>
+    public void ToggleList(bool quick)
+    {
+        if (_userHidden) return;
+        bool on = _s.Settings.ShowCollections = !_s.Settings.ShowCollections;
+        _s.Save(); RefreshPanels();
+        string key = QuickKey.Fits(_s.Settings.ListKey) ? QuickKey.Name(_s.Settings.ListKey) : "Ctrl+Shift+L";
+        if (!on) Toast($"Collection list hidden ({key} to show)");
+        else if (CollectionCard.View(_s) == null) Toast("Collection list on. Open your Collection Table to fill it.");
+        else if (!quick) Toast("Collection list on");
     }
 
     public void SetGame(Rect? game)

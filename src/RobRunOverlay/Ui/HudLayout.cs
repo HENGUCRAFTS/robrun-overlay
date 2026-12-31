@@ -8,7 +8,7 @@ public readonly record struct HudSpots(Rect Session, Rect Timer, Rect Farm, Rect
 
 /// <summary>
 /// Placement of the session bar, harvest countdown, farm panel and collection list, as plain maths.
-/// The bar sits in the top right corner with the list under it, the farm panel against the left side under the game's minimap.
+/// The bar sits in the top right corner with the list further down that side, the farm panel against the left side under the game's minimap.
 /// </summary>
 public static class HudLayout
 {
@@ -17,7 +17,9 @@ public static class HudLayout
     public const double PanelTop = 228;
     /// <summary>Top of the team list (health bars and voice). Never covered.</summary>
     public const double TeamTop = 850;
-    /// <summary>Between the session bar and the list.</summary>
+    /// <summary>The list starts here, under the game's message about a random event (137 to 216, by the right edge). Kept free all the time, so the list never jumps.</summary>
+    public const double ListTop = 224;
+    /// <summary>Between the session bar, folded out, and the list.</summary>
     public const double Gap = 6;
     /// <summary>The list ends above the game's own row of weapon slots.</summary>
     public const double SlotsTop = 960;
@@ -61,9 +63,9 @@ public static class HudLayout
         var list1 = Rect.Empty; double scale = 1;
         if (list is { Height: > 0 } l)
         {
-            // Under whatever is in the corner, flush against the right edge.
+            // Under the event message, or the session bar when that is folded out and longer. Flush against the right edge.
             double bar = Math.Max(session1.IsEmpty ? 0 : session1.Bottom, timer1.IsEmpty ? 0 : timer1.Bottom);
-            double y = bar > 0 ? bar + Up(Gap * ui) : 0;
+            double y = Math.Max(Snap(ListTop * hud), bar > 0 ? bar + Up(Gap * ui) : 0);
             scale = Math.Clamp((SlotsTop * hud - y) / l.Height, 0.05, 1);
             double h = Up(l.Height * scale), w = Up(l.Width * scale);
             list1 = new Rect(screen.Width - w, y, w, h);

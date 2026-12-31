@@ -55,5 +55,8 @@ internal static class Native
         return (ci.flags & CURSOR_SHOWING) != 0;
     }
 
+    /// <summary>Down now, or tapped since it was last asked for.</summary>
+    public static bool KeyHit(int vk) => vk > 0 && (GetAsyncKeyState(vk) & 0x8001) != 0;
+
     public static bool KeyDown(int vk) => (GetAsyncKeyState(vk) & 0x8000) != 0;
 }

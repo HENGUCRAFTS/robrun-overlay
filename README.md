@@ -21,7 +21,7 @@ It looks for new versions by itself and installs them the next time it starts. Y
 |---|---|
 | Ctrl+Shift+O | Open the settings |
 | Ctrl+Shift+F | Restart the farm timer by hand, if it missed a harvest |
-| Ctrl+Shift+L | Show or hide the collection list |
+| N | Show or hide the collection list (pick another key on the Collections page) |
 | Ctrl+Shift+H | Hide or show the overlay |
 
 ## How it works, and what it stays away from

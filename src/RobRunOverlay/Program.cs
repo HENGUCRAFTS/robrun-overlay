@@ -83,6 +83,7 @@ public static class Program
         engine.Hover += h => d.BeginInvoke(() => overlay.ShowHover(h));
         engine.FarmVisible += v => d.BeginInvoke(() => overlay.SetFarmVisible(v));
         engine.ListAside += v => d.BeginInvoke(() => overlay.SetListAside(v));
+        engine.ListKey += () => d.BeginInvoke(() => overlay.ToggleList(quick: true));
         engine.Toast += t => d.BeginInvoke(() => overlay.Toast(t));
         engine.SessionChanged += () => d.BeginInvoke(() => overlay.RefreshPanels());
         overlay.HotKey += id =>
@@ -604,6 +605,19 @@ public static class Program
             long netBefore = st.Session.Net; Draw("$142.258"); Look();
             Check($"stash screen at {tall}p: counts after one look", netBefore == 0 && st.Session.LastStash == 142_258 && st.Session.Net == 50_000 && st.Session.LastBagValue == 39_346, $"{st.Session.LastStash} net {netBefore} > {st.Session.Net} bag {st.Session.LastBagValue}");
             try { Directory.Delete(home, true); } catch { }
+        }
+        {
+            var q = new QuickKey(); var tq = DateTime.Now; int hits = 0;
+            void Tick(bool n = false, bool free = true, bool enter = false, bool esc = false, double wait = 0.05) { tq = tq.AddSeconds(wait); if (q.Press(n, free, enter, esc, tq)) hits++; }
+            void Tap(bool free = true) { Tick(n: true, free: free); Tick(n: true, free: true); Tick(); }
+            Tap(); Check("key: one press counts once, also when held", hits == 1); Tap(); Check("key: and again", hits == 2);
+            Tap(free: false); Check("key: not in a menu or with Ctrl, Shift or Alt", hits == 2);
+            Tick(enter: true); Tick(); Tap(); Tap(); Check("key: an n in the chat is not for the overlay", hits == 2);
+            Tick(enter: true); Tick(); Tap(); Check("key: sent, it works again", hits == 3);
+            Tick(enter: true); Tick(); Tick(esc: true); Tick(); Tap(); Check("key: chat closed with Esc", hits == 4);
+            Tick(enter: true); Tick(wait: 40); Tap(); Check("key: never dead for long", hits == 5);
+            q.Skip(true, false); Tick(n: true); Tick(); Check("key: pressed in another window", hits == 5);
+            Check("key: names", QuickKey.Name(0x4E) == "N" && QuickKey.Name(0x74) == "F5" && QuickKey.Name(0x62) == "Num 2" && QuickKey.Name(0) == "Off" && !QuickKey.Fits(0x1B) && new Settings().ListKey == 0x4E);
         }
         Check("runs", runs.Count == 2 && runs[0].Spent == 10000 && runs[0].Income == 100000 && ss.Net == 140000);
 
