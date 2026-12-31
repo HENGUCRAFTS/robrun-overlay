@@ -51,7 +51,8 @@ public sealed class Engine
     private bool _dirty;
     private string _lastTitle = ""; private DateTime _lastTitleAt;
     private bool _eWas, _lbWas;
-    private long _lastDeal; private (long Amount, DateTime At)? _pendingSale;
+    private long _lastDeal; private DateTime _dealPress = DateTime.MinValue;
+    private (long Amount, DateTime At)? _pendingSale;
     private (long Amount, string What, DateTime At)? _pendingBuy;
     private DateTime _farmUntil = DateTime.MinValue, _farmScreenAt = DateTime.MinValue;
     private readonly object _farmGate = new();
@@ -61,7 +62,7 @@ public sealed class Engine
     private readonly CashTracker _cash = new();
     private readonly CollectionWatch _table;
     private readonly ReadPlan _plan = new(); private bool _rbWas, _menuWas;
-    private DateTime _deskAt = DateTime.MinValue, _tookAt = DateTime.MinValue; private Rectangle _takeButton;
+    private DateTime _stashAt = DateTime.MinValue, _deskAt = DateTime.MinValue, _tookAt = DateTime.MinValue; private Rectangle _takeButton;
     private DateTime _tipAt = DateTime.MinValue;         // an item box was last open
     private bool _aside; private DateTime _menuFlip = DateTime.MinValue;
     private Session? _cashSession;
@@ -83,6 +84,7 @@ public sealed class Engine
 
     /// <summary>One round of every scan on a given screen area, for the memory test.</summary>
     internal Task ReadAllForTest(Rectangle game) => ScanFull(game, game.Height / 1080.0);
+    internal void PressForTest(bool e, Point? click = null) => OnPress(e, click != null, click ?? Point.Empty);
     internal bool FarmOpenForTest => DateTime.Now < _farmUntil;
     internal void TakeClickedForTest() => _tookAt = DateTime.Now;
 
@@ -163,8 +165,8 @@ public sealed class Engine
         bool acted = ePressed || lb != _lbWas || rb != _rbWas;
         _eWas = e; _lbWas = lb; _rbWas = rb;
         var now = DateTime.Now;
-        if (menu && !_menuWas) _plan.Poke(now, busy: true);
-        else if (menu && acted) _plan.Poke(now, _cashOnScreen || _facts?.FencePanel == true || now - _deskAt < TimeSpan.FromSeconds(3) || now - _farmScreenAt < TimeSpan.FromSeconds(3));
+        if (menu && !_menuWas) { _plan.Poke(now, busy: true); _lastDeal = 0; _dealPress = DateTime.MinValue; }
+        else if (menu && acted) _plan.Poke(now, _cashOnScreen || _facts?.FencePanel == true || now - _deskAt < TimeSpan.FromSeconds(3) || now - _stashAt < TimeSpan.FromSeconds(3) || now - _farmScreenAt < TimeSpan.FromSeconds(3));
         _menuWas = menu;
 
         // The corner the list is in belongs to the game while a screen is open, except at the Collection Table itself.
@@ -443,7 +445,10 @@ public sealed class Engine
     {
         if (click && _takeButton.Contains(p) && DateTime.Now - _deskAt < TimeSpan.FromSeconds(4)) _tookAt = DateTime.Now;
         if (_facts == null) return;
-        if (_facts.FencePanel && _lastDeal > 0 && (e || (click && _facts.DealButton is { } b && Inflate(b, 12).Contains(p))))
+        // E closes the deal. Pressed before the last items were read: the picture being read right now has the full amount.
+        bool sell = _facts.FencePanel && (e || (click && _facts.DealButton is { } b && Inflate(b, 12).Contains(p)));
+        if (sell) _dealPress = DateTime.Now;
+        if (sell && _lastDeal > 0)
         {
             _pendingSale = (_lastDeal, DateTime.Now);
             _plan.Again(DateTime.Now);
@@ -461,7 +466,7 @@ public sealed class Engine
     private List<(Rectangle Box, long Amount, string What)> _buyButtons = new();
 
     /// <summary>Everything read from one picture of the whole game window.</summary>
-    private sealed record FullRead(Bitmap Shot, Rectangle Game, double Ui, List<OcrLine> Lines, ScreenFacts Facts, (long? Value, bool Sure) Cash, (long Value, bool Sure, Rectangle Take)? Desk, TableView? Table) : IDisposable
+    private sealed record FullRead(Bitmap Shot, Rectangle Game, double Ui, List<OcrLine> Lines, ScreenFacts Facts, (long? Value, bool Sure) Cash, (long Value, bool Sure, Rectangle Take)? Desk, (long Value, bool Sure, long? Bag)? Stash, TableView? Table) : IDisposable
     {
         public void Dispose() => Shot.Dispose();
     }
@@ -481,7 +486,8 @@ public sealed class Engine
         _full = null;
         if (f.Read.IsFaulted) { Log.Write("full read: " + f.Read.Exception?.GetBaseException()); return; }
         using var r = f.Read.Result;
-        // A picture from before a click on a button cannot tell what the click did.
+        // A picture from before a click on a button cannot tell what the click did, but it does show what the deal was.
+        if (_dealPress > f.Started && _dealPress - f.Started < TimeSpan.FromSeconds(1.5) && r.Facts.DealTotal is > 0 and long deal) _pendingSale = (deal, _dealPress);
         if (_pendingSale is { } s && s.At > f.Started || _pendingBuy is { } b && b.At > f.Started) { _plan.Again(DateTime.Now); return; }
         if (r.Table is { } t)
         {
@@ -563,7 +569,8 @@ public sealed class Engine
             var lines = await ocr.ReadAsync(shot, game.Location, ui < 0.9 ? 1.3 : 1.0);
             var f = ScreenReader.ReadScreen(lines);
             f = f with { Headers = await RefineHeaders(ocr, shot, game.Location, f.Headers, _headerCache) };
-            return new FullRead(shot, game, ui, lines, f, await ReadCash(ocr, shot, game), await ReadDesk(ocr, shot, game, lines, ui),
+            if (await ReadDeal(ocr, shot, game, lines, ui, f.FenceBonus ?? _s.Settings.FenceBonusPercent) is { } deal) f = f with { FencePanel = true, DealTotal = deal.Deal, FenceBonus = deal.Bonus ?? f.FenceBonus, DealButton = ScreenReader.DealButtonAt(ScreenReader.DealBox(lines, game, ui), ui) };
+            return new FullRead(shot, game, ui, lines, f, await ReadCash(ocr, shot, game), await ReadDesk(ocr, shot, game, lines, ui), await ReadStash(ocr, shot, game, lines, ui),
                                 await CollectionTable.Read(ocr, shot, game.Location, lines, ui));
         }
         catch { shot.Dispose(); throw; }
@@ -571,11 +578,17 @@ public sealed class Engine
 
     private void ApplyFull(FullRead r, DateTime taken)
     {
-        var (shot, game, ui, lines, f, _, _, _) = r;
+        var (shot, game, ui, lines, f, _, _, _, _) = r;
         _facts = f;
 
         if (f.FenceBonus is { } bonus && bonus != _s.Settings.FenceBonusPercent) { _s.Settings.FenceBonusPercent = bonus; _dirty = true; }
-        if (f.BagValue is { } bag && bag != _s.Session.LastBagValue) { _s.Session.LastBagValue = bag; _dirty = true; SessionChanged?.Invoke(); }
+        if ((r.Stash?.Bag ?? f.BagValue) is { } bag)
+        {
+            var ss = _s.Session; long was = ss.AtRisk;
+            ss.LastBagValue = bag;
+            if (!f.FencePanel) ss.CashToPickUp = 0;      // away from the fence the bag's value has that cash in it, if it was picked up
+            if (ss.AtRisk != was) { _dirty = true; SessionChanged?.Invoke(); }
+        }
         if (f.FencePanel) _fenceAt = DateTime.Now;
         if (lines.Any(l => System.Text.RegularExpressions.Regex.IsMatch(l.Upper, @"^\s*(WITHDRAW|DEPOSIT)(\s+ALL)?\s*$"))) _atmAt = DateTime.Now;
 
@@ -588,7 +601,9 @@ public sealed class Engine
         {
             if (!f.FencePanel || current == 0)
             {
-                AddMoney(MoneyKind.Income, ps.Amount, "Fence sale");
+                SyncCashSession();
+                CashTracker.NoteSale(_s.Session, ps.Amount);
+                AddMoney(MoneyKind.Income, ps.Amount, "Fence sale", risk: true);
                 _pendingSale = null; _lastDeal = 0;
             }
             else if (DateTime.Now - ps.At > TimeSpan.FromSeconds(3)) _pendingSale = null;   // pressed, nothing happened
@@ -599,10 +614,17 @@ public sealed class Engine
         ApplyCash(r.Cash);
         if (r.Desk is { } desk)
         {
-            _deskAt = DateTime.Now; _takeButton = desk.Take;
+            var seen = _deskAt; _deskAt = DateTime.Now; _takeButton = desk.Take;
             SyncCashSession(); _dirty = true;
             if (!desk.Sure && desk.Value != _s.Session.LastDesk) _plan.Again(DateTime.Now);
-            Apply(_cash.ObserveDesk(_s.Session, desk.Value, DateTime.Now, DateTime.Now - _tookAt < TimeSpan.FromSeconds(4), desk.Sure));
+            Apply(_cash.ObserveDesk(_s.Session, desk.Value, DateTime.Now, _tookAt > seen || DateTime.Now - _tookAt < TimeSpan.FromSeconds(4), desk.Sure));
+        }
+        if (r.Stash is { } stash)
+        {
+            _stashAt = DateTime.Now;
+            SyncCashSession(); _dirty = true;
+            if (!stash.Sure && stash.Value != _s.Session.LastStash) _plan.Again(DateTime.Now);
+            Apply(_cash.ObserveStash(_s.Session, stash.Value, DateTime.Now, stash.Sure));
         }
         ReadFarmScreens(shot, game, lines, f, ui, taken);
 
@@ -616,6 +638,25 @@ public sealed class Engine
                 _pendingBuy = null;
             }
         }
+    }
+
+    /// <summary>
+    /// The fence's deal, read larger: from its plain rows, and from the yellow total under them. Deal is null when neither
+    /// could be read; the result is null when no fence is open.
+    /// </summary>
+    internal static async Task<(long? Deal, int? Bonus)?> ReadDeal(Ocr ocr, Bitmap shot, Rectangle game, List<OcrLine> lines, double ui, int? knownBonus)
+    {
+        var at = ScreenReader.DealBox(lines, game, ui);
+        if (at.IsEmpty || Mask.Hits(at)) return null;
+        at.Offset(-game.X, -game.Y);
+        using var crop = shot.Clone(at, shot.PixelFormat);
+        var reads = await Task.WhenAll(new[] { 2.0, 2.4, 3.0 }.Select(z => ocr.ReadAsync(crop, at.Location, z)));
+        var (deal, bonus) = ScreenReader.DealFromBox(reads, at, knownBonus);
+        // The total is right-aligned in the lowest row. Read alone it is good enough too: its digits are counted.
+        deal ??= await ocr.ReadLimeAmountAsync(crop, new Rectangle((int)(332 * ui), (int)(71 * ui), (int)(118 * ui), (int)(26 * ui)));
+        // Some other screen with a cost in that place.
+        if (deal == null && ScreenReader.DealRows(lines) == null) return null;
+        return (deal, bonus);
     }
 
     /// <summary>
@@ -644,7 +685,9 @@ public sealed class Engine
         SyncCashSession();
         var now = DateTime.Now;
         _dirty = true;
-        Apply(_cash.Observe(_s.Session, v, now, now - _atmAt < TimeSpan.FromSeconds(20), now - _fenceAt < TimeSpan.FromSeconds(20), ShopName(), cash.Sure));
+        long risk = _s.Session.Unsecured;
+        Apply(_cash.Observe(_s.Session, v, now, now - _atmAt < TimeSpan.FromSeconds(20), now - _fenceAt < TimeSpan.FromSeconds(20), ShopName(), cash.Sure), _s.Session.Unsecured > risk);
+        if (_s.Session.Unsecured != risk) SessionChanged?.Invoke();
     }
 
     private void SyncCashSession()
@@ -652,13 +695,45 @@ public sealed class Engine
         if (!ReferenceEquals(_cashSession, _s.Session)) { _cashSession = _s.Session; _cash.Reset(); }
     }
 
-    private void Apply(CashTracker.Result? r)
+    private void Apply(CashTracker.Result? r, bool risk = false)
     {
         if (r == null) return;
-        if (r.Kind is { } k) { AddMoney(k, r.Amount, r.Note, fromCash: true); return; }
+        if (r.Kind is { } k) { AddMoney(k, r.Amount, r.Note, fromCash: true, risk: risk); return; }
         Log.Write("cash: " + r.Note);
-        if (r.Note.Contains("tracking") || r.Note.StartsWith("Took")) Toast?.Invoke(r.Note);
+        if (r.Note.Contains("tracking") || r.Note.StartsWith("Took") || r.Note.StartsWith("Put") || r.Note.StartsWith("Secured")) Toast?.Invoke(r.Note);
         SessionChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// The total of Lenny's Cash Stash. Small and white, so its $ can look like a digit: it is cut off by its shape,
+    /// and the digits are counted. A new figure is read twice, like the cash.
+    /// </summary>
+    internal async Task<(long Value, bool Sure, long? Bag)?> ReadStash(Ocr ocr, Bitmap shot, Rectangle game, List<OcrLine> lines, double ui)
+    {
+        var (at, bagAt) = ScreenReader.StashTotalBox(lines, ui);
+        if (at.IsEmpty)
+            foreach (var spot in ScreenReader.StashTitleSpots(lines, ui, game.Top))
+            {
+                if (!game.Contains(spot)) continue;
+                var local = spot; local.Offset(-game.X, -game.Y);
+                var texts = await ocr.ReadVariantsAsync(shot, local);
+                if (Environment.GetEnvironmentVariable("RRO_DBG") != null) Console.WriteLine("title: " + string.Join(" | ", texts));
+                if (!texts.Any(ScreenReader.IsStashTitle)) continue;
+                (at, bagAt) = ScreenReader.StashStrips(spot, ui); break;
+            }
+        at.Intersect(game); bagAt.Intersect(game);
+        if (at.Width < 20 || at.Height < 10 || Mask.Hits(at)) return null;
+        async Task<long?> Amount(Bitmap b, Point origin, Rectangle at)
+        {
+            if (at.Width < 20 || Mask.Hits(at)) return null;
+            using var crop = b.Clone(new Rectangle(at.X - origin.X, at.Y - origin.Y, at.Width, at.Height), b.PixelFormat);
+            return await ocr.ReadWhiteAmountAsync(crop);
+        }
+        if (await Amount(shot, game.Location, at) is not long value) return null;
+        long? bag = await Amount(shot, game.Location, bagAt);
+        if (value == _s.Session.LastStash) return (value, false, bag);
+        using var later = GrabScreen(at);
+        return (value, await Amount(later, at.Location, at) == value, bag);
     }
 
     /// <summary>The laundry table's Storage figure, and where its TAKE button is. A new figure is read twice, like the cash.</summary>
@@ -776,14 +851,14 @@ public sealed class Engine
     private string? ShopName() =>
         _facts?.Headers.Where(h => h.Header.Length >= 4).OrderBy(h => h.Box.Top).Select(h => h.Header).FirstOrDefault(h => h.Contains(' ') || h.Length > 6);
 
-    public void AddMoney(MoneyKind kind, long amount, string source, bool auto = true, bool fromCash = false)
+    public void AddMoney(MoneyKind kind, long amount, string source, bool auto = true, bool fromCash = false, bool risk = false)
     {
         if (amount <= 0) return;
-        if (!fromCash) _cash.NoteLogged(kind, amount);
+        if (!fromCash) CashTracker.NoteLogged(_s.Session, kind, amount);
         _s.Session.Events.Add(new MoneyEvent { Kind = kind, Amount = amount, Source = source, Auto = auto });
         _dirty = true;
         Log.Write($"money {kind} {amount} {source}");
-        Toast?.Invoke($"{(kind == MoneyKind.Income ? "+" : "−")}{Fmt.Full(amount)}  ·  {source}");
+        Toast?.Invoke($"{(kind == MoneyKind.Income ? "+" : "−")}{Fmt.Full(amount)}  ·  {source}{(risk ? "  ·  at risk until you stash it" : "")}");
         SessionChanged?.Invoke();
     }
 

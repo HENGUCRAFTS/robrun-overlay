@@ -188,6 +188,8 @@ public static class Program
             var sl = ocr.ReadAsync(sc, strip.Location, 2.0).GetAwaiter().GetResult();
             report.AppendLine($"cash strip: [{string.Join(" | ", sl.Select(x => x.Text))}]  cash={ScreenReader.FindCash(sl, whole)}");
         }
+        engine.GrabScreen = r => shot.Clone(r, shot.PixelFormat);
+        report.AppendLine($"stash: {engine.ReadStash(ocr, shot, new Rectangle(0, 0, shot.Width, shot.Height), full, ui).GetAwaiter().GetResult()}");
         {
             var deskLine = ScreenReader.DeskAmountLine(full);
             if (deskLine != null)
@@ -388,7 +390,7 @@ public static class Program
             Check("cash: one odd read is ignored", once == null && cs.LastCash == 100_000);
             var r2 = ct.Observe(cs, 95_000, t0.AddSeconds(11), false, false, "BLACK MARKET");
             Check("cash: drop logged as spending", r2 is { Kind: MoneyKind.Expense, Amount: 5_000, Note: "Black Market" }, r2?.ToString() ?? "null");
-            ct.NoteLogged(MoneyKind.Income, 20_000);
+            CashTracker.NoteLogged(cs, MoneyKind.Income, 20_000);
             Check("cash: fence sale not counted twice", Obs(115_000, 20) == null);
             var r3 = Obs(130_000, 30);
             Check("cash: rise logged as income", r3 is { Kind: MoneyKind.Income, Amount: 15_000 }, r3?.ToString() ?? "null");
@@ -428,27 +430,83 @@ public static class Program
         {
             var ct = new CashTracker(); var cs = new Session(); var t0 = DateTime.Now; int sec = 0;
             CashTracker.Result? Desk(long v, int wait = 1, bool taken = false) => ct.ObserveDesk(cs, v, t0.AddSeconds(sec += wait), taken, sure: true);
-            CashTracker.Result? Wallet(long v) => ct.Observe(cs, v, t0.AddSeconds(sec += 1), false, false, null, sure: true);
+            CashTracker.Result? Wallet(long v, int wait = 1) => ct.Observe(cs, v, t0.AddSeconds(sec += wait), false, false, null, sure: true);
+            long net = 0; long Net(CashTracker.Result? r) => net += r?.Kind == MoneyKind.Income ? r.Amount : r?.Kind == MoneyKind.Expense ? -r.Amount : 0;
             Check("table: a figure read once does not count", ct.ObserveDesk(cs, 11_462, t0) == null && cs.LastDesk == null);
             Check("table: the first figure is where it starts", Desk(11_462) is { Kind: null } && cs.LastDesk == 11_462);
-            Check("table: money put there is income at once", Desk(31_462) is { Kind: MoneyKind.Income, Amount: 20_000 });
-            Wallet(300_000);
-            var a = Desk(131_462);
-            Check("table: money already counted moves, net stays", a is { Kind: null } && a.Note.Contains("already in your net") && cs.LastCash == 200_000, $"{a} {cs.LastCash}");
-            Check("table: the wallet being lower after is not spending", Wallet(200_000) == null);
-            var b = Desk(381_462);
-            Check("table: only the new part of a bigger pile is income", b is { Kind: MoneyKind.Income, Amount: 50_000 } && cs.LastCash == 0, $"{b} {cs.LastCash}");
-            Check("table: and nothing is counted again later", Wallet(1_000) is { Kind: MoneyKind.Income, Amount: 1_000 });
-            Check("table: laundering while you watch is left alone", Desk(380_562) == null && Desk(379_662) == null && cs.LastCash == 1_000);
-            Check("table: laundering while you are away too", Desk(200_000, wait: 3600) == null && cs.LastCash == 1_000);
-            Check("table: taking cash back is no income and no loss", Desk(150_000) is { Kind: null } && cs.LastCash == 51_000 && Wallet(51_000) == null, $"{cs.LastCash}");
-            Check("table: a small take, by its button", Desk(149_000, taken: true) is { Kind: null } && cs.LastCash == 52_000);
-            ct.NoteLogged(MoneyKind.Income, 30_000);
+            Check("table: no balance seen yet, money put there is income", Desk(31_462) is { Kind: MoneyKind.Income, Amount: 20_000 });
+            Check("table: the shop balance after it is the start", Wallet(300_000) is { Kind: null });
+            Check("table: money the balance already had is no income", Desk(131_462) is { Kind: null } a && a.Note.Contains("already in your net") && Wallet(300_000) == null);
+            Check("table: more than the balance is income at once", Desk(350_000) is { Kind: MoneyKind.Income, Amount: 50_000 } && Wallet(350_000) == null, $"{cs.LastCash}");
+            Check("table: and the rest of it in the next shop", Wallet(380_000) is { Kind: MoneyKind.Income, Amount: 30_000 });
+            Check("table: laundering while you watch is not spending", Desk(349_100) == null && Desk(348_200) == null && Wallet(378_200) == null, $"{cs.LastCash}");
+            Check("table: laundering while you are away neither", Desk(300_000, wait: 3600) == null && Wallet(330_000) == null, $"{cs.LastCash}");
+            Check("table: taking cash out changes nothing", Desk(100_000, taken: true) is { Kind: null } && Wallet(330_000) == null, $"{cs.LastCash}");
+            Check("table: a shop in town that shows carried cash alone", Wallet(230_000, 60) == null && Wallet(200_000) is { Kind: MoneyKind.Expense, Amount: 30_000 } && Wallet(300_000, 60) == null, $"{cs.LastCash}");
+            Check("table: paid with table money, less on it is no surprise", Wallet(250_000) is { Kind: MoneyKind.Expense, Amount: 50_000 } && Desk(50_000, wait: 60) == null && Wallet(250_000) == null, $"{cs.LastCash}");
+            CashTracker.NoteLogged(cs, MoneyKind.Income, 30_000);
+            Check("table: a fence sale put on it counts once", Desk(280_000, 60) is { Kind: null } && Wallet(280_000) == null, $"{cs.LastCash}");
+            var fs = new Session { LastDesk = 1_000 }; CashTracker.NoteLogged(fs, MoneyKind.Income, 30_000);
+            Check("table: a fence sale put there before any balance was seen", ct.ObserveDesk(fs, 31_000, t0, sure: true) is { Kind: null } && ct.ObserveDesk(fs, 36_000, t0.AddSeconds(1), sure: true) is { Kind: MoneyKind.Income, Amount: 5_000 });
+
+            // The night of 31 December as it was on screen. The sale at the end was missed; the table has to show it.
+            ct = new CashTracker(); cs = new Session();
+            Wallet(139_011); Desk(97_874); net = 0;
+            Net(Desk(318_011, 1800)); Net(Wallet(578_173)); Net(Wallet(438_173)); Net(Desk(413_173, 100));
+            Check("replay: 31 December, nothing counted twice", net == 299_162, $"{net}");
+            var late = Desk(589_173, 3200); Net(late);
+            Check("replay: the 176k put on the table shows at once", late is { Kind: MoneyKind.Income, Amount: 151_000 } && net == 589_173 - 139_011, $"{late} net {net}");
             {
-                var ft = new CashTracker(); var fs = new Session { LastDesk = 1_000 }; ft.NoteLogged(MoneyKind.Income, 30_000);
-                Check("table: a fence sale put there before any balance was seen", ft.ObserveDesk(fs, 31_000, t0, sure: true) is { Kind: null } && ft.ObserveDesk(fs, 36_000, t0.AddSeconds(1), sure: true) is { Kind: MoneyKind.Income, Amount: 5_000 });
+                // At risk until it is on the table. Entries go in the list the way the engine puts them there.
+                var tr = new CashTracker(); var rs = new Session { LastBagValue = 8_000 }; int at = 0;
+                CashTracker.Result? Do(CashTracker.Result? r) { if (r?.Kind is { } k) rs.Events.Add(new MoneyEvent { Kind = k, Amount = r.Amount, Source = r.Note }); return r; }
+                CashTracker.Result? D(long v, bool take = false) => Do(tr.ObserveDesk(rs, v, t0.AddSeconds(at += 60), take, sure: true));
+                CashTracker.Result? W(long v) => Do(tr.Observe(rs, v, t0.AddSeconds(at += 60), false, false, "SHOP", sure: true));
+                void Sell(long v) { CashTracker.NoteSale(rs, v); CashTracker.NoteLogged(rs, MoneyKind.Income, v); rs.Events.Add(new MoneyEvent { Kind = MoneyKind.Income, Amount = v, Source = "Fence sale" }); }
+                string Now() => $"net {rs.Net} risk {rs.AtRisk} carried {rs.Unsecured} cash {rs.LastCash} table {rs.LastDesk}";
+                W(400_000); D(400_000); Sell(176_000);
+                Check("risk: a fence sale is at risk, not profit", rs.Net == 0 && rs.AtRisk == 184_000 && rs.Earned == 0, Now());
+                rs.LastBagValue = 184_000; rs.CashToPickUp = 0;
+                Check("risk: picked up, the bag's value has it, once", rs.AtRisk == 184_000, Now());
+                var put = D(576_000); rs.LastBagValue = 8_000;
+                Check("risk: on the table it is profit", put!.Note.StartsWith("Secured $176,000") && rs.Net == 176_000 && rs.AtRisk == 8_000, Now() + " " + put);
+                Check("risk: the shop agrees", W(576_000) == null && rs.Net == 176_000, Now());
+                W(526_000); Check("risk: buying with table money lowers the net", rs.Net == 126_000 && rs.LastDesk == 526_000, Now());
+                Sell(100_000); D(566_000);
+                Check("risk: half of it on the table, half still at risk", rs.Net == 166_000 && rs.Unsecured == 60_000, Now());
+                W(596_000); Check("risk: buying with carried cash takes it from what is at risk", rs.Net == 166_000 && rs.Unsecured == 30_000 && rs.Spent == 80_000, Now());
+                W(566_000); Check("risk: lost on the way home, the net never had it", rs.Net == 166_000 && rs.Unsecured == 0, Now());
+                W(666_000); Check("risk: cash the shop shows but the table does not have", rs.Net == 166_000 && rs.Unsecured == 100_000, Now());
+                D(666_000); Check("risk: until it is there", rs.Net == 266_000 && rs.Unsecured == 0, Now());
+                D(466_000, take: true); Check("risk: taking money out does not undo the profit", rs.Net == 266_000, Now());
+
+                // Lenny's stash, for players without a table. Whether shops count it is not known, so both ways must come out right.
+                CashTracker.Result? Lenny(long v, long bag, int wait = 60) { rs.LastBagValue = bag; rs.CashToPickUp = 0; return Do(tr.ObserveStash(rs, v, t0.AddSeconds(at += wait), sure: true)); }
+                foreach (bool counted in new[] { false, true })
+                {
+                    string how = counted ? "shops count it" : "shops leave it out"; long In(long carried, long stash) => counted ? carried + stash : carried;
+                    rs = new Session(); tr = new CashTracker();
+                    W(In(30_000, 80_000)); Sell(50_000);
+                    Check($"stash, {how}: a sale is at risk", rs.Net == 0 && rs.AtRisk >= 50_000, Now());
+                    Lenny(80_000, 80_500);
+                    Check($"stash, {how}: what was in it is no income", rs.Net == 0 && rs.StashApart == !counted, Now() + $" apart {rs.StashApart}");
+                    var st = Lenny(140_000, 20_500, 1);
+                    Check($"stash, {how}: put there, it counts", rs.Net == 50_000 && rs.Unsecured == 0 && st!.Note == "Secured $50,000 in Lenny's stash", Now() + " " + st);
+                    Check($"stash, {how}: the shop agrees", W(In(20_000, 140_000)) == null && rs.Net == 50_000, Now());
+                    W(In(5_000, 140_000)); Check($"stash, {how}: buying lowers the net", rs.Net == 35_000, Now());
+                    Lenny(100_000, 45_500); Lenny(140_000, 5_500, 1);
+                    Check($"stash, {how}: out and in again changes nothing", rs.Net == 35_000 && W(In(5_000, 140_000)) == null, Now());
+                    Lenny(140_000, 40_500); Lenny(150_000, 30_500, 1);
+                    Check($"stash, {how}: more than you had is income", rs.Net == 40_000 && W(In(0, 150_000) + 3_000) is { Amount: 3_000 }, Now());
+                    Check($"stash, {how}: a table later on works beside it", Math.Abs(rs.Net - 40_000) == 0 && D(3_000) != null && rs.Net == 43_000 && rs.LastCash == 153_000, Now());
+                }
+                rs = new Session(); tr = new CashTracker(); Lenny(10_000, 0); Sell(40_000); var lone = Lenny(50_000, 0);
+                Check("stash: no shop seen yet", rs.Net == 40_000 && rs.Unsecured == 0 && lone!.Note.StartsWith("Secured $40,000"), Now() + lone);
+                var json = System.Text.Json.JsonSerializer.Serialize(new Session { Unsecured = 5, CashToPickUp = 6, LoggedSince = 7 });
+                Check("risk: survives a restart", System.Text.Json.JsonSerializer.Deserialize<Session>(json) is { Unsecured: 5, CashToPickUp: 6, LoggedSince: 7 });
             }
-            Check("table: a fence sale put straight on the table", Desk(231_000) is { Kind: null } && cs.LastCash == 0 && Wallet(500) is { Kind: MoneyKind.Income, Amount: 500 }, $"{cs.LastCash}");
+            var up = new Session { LastCash = 262_173, LastCashAt = t0, LastDesk = 589_173, DeskMoves = true };
+            Check("table: a balance kept by 0.3.2 starts over", CashTracker.Upgrade(up) && up.LastCash == null && !CashTracker.Upgrade(up));
         }
         {
             var plan = new ReadPlan(); var t = new DateTime(2026, 12, 31, 12, 0, 0);
@@ -505,6 +563,17 @@ public static class Program
         var fence = new List<OcrLine> { L("FENCE", 610, 160, 26), L("Bonus +10%", 900, 160), L("Goods value", 625, 768), L("$248.762", 985, 768), L("Sales bonus +10%", 625, 792), L("$24.876", 990, 792), L("DEAL TOTAL", 625, 828, 22), L("$273.638", 975, 828, 22), L("COMPLETE DEAL", 768, 895, 18), L("BAG", 1115, 160, 26), L("$132.140", 1485, 160) };
         var f = ScreenReader.ReadScreen(fence);
         Check("fence total", f.FencePanel && f.DealTotal == 273638, $"{f.FencePanel} {f.DealTotal}");
+        {
+            // The English deal screen: two plain rows, and a total the text reader gets wrong.
+            List<OcrLine> Deal(string cost, string extra, string total) => new() { L("Bonus", 900, 160), L("+35%", 1005, 160), L("Item Cost", 625, 768), L(cost, 993, 768), L("Sale bonus +35%", 625, 792), L(extra, 1002, 792), L("OEM AMOUNT", 625, 828, 22), L(total, 988, 828, 22), L("COMPIEH DW", 785, 897, 18) };
+            var d = ScreenReader.ReadScreen(Deal("$10.056", "$3.520", "513.576"));
+            Check("deal: cost and bonus add up to the sale", d.FencePanel && d.DealTotal == 13_576 && d.FenceBonus == 35, $"{d.FencePanel} {d.DealTotal} {d.FenceBonus}");
+            Check("deal: a misread row is not used", ScreenReader.ReadScreen(Deal("$10.056", "$8.520", "513.576")).DealTotal == null);
+            var box = new Rectangle(608, 745, 462, 105);
+            List<OcrLine> Big(string cost, string extra, string label) => new() { L("ttem Coct", 625, 760), L(cost, 992, 760), L(label, 625, 784), L(extra, 1001, 784), L("513.576", 988, 815, 22) };
+            Check("deal: the reading whose sum fits wins", ScreenReader.DealFromBox(new[] { Big("$10.054", "$3.520", "Sale bonus"), Big("$10.056", "$3.520", "Sale bonus +35%") }, box, null) == (13_576, 35) && ScreenReader.DealFromBox(new[] { Big("$10.054", "$3.520", "Sale +35%") }, box, null).Deal == null);
+            Check("deal: nothing in it", ScreenReader.ReadScreen(Deal("$0", "$0", "$0")) is { FencePanel: true, DealTotal: null or 0 });
+        }
         Check("fence bonus", f.FenceBonus == 10, f.FenceBonus?.ToString() ?? "null");
         Check("deal button", f.DealButton != null);
         Check("bag value", f.BagValue == 132140, f.BagValue?.ToString() ?? "null");
@@ -515,6 +584,27 @@ public static class Program
         ss.Events.Add(new MoneyEvent { Kind = MoneyKind.Income, Amount = 100000, Time = DateTime.Now.AddMinutes(-40) });
         ss.Events.Add(new MoneyEvent { Kind = MoneyKind.Income, Amount = 50000, Time = DateTime.Now.AddMinutes(-10) });
         var runs = ss.Runs();
+        foreach (int tall in new[] { 1080, 1440 })
+        {
+            float u = tall / 1080f; using var pic = new Bitmap(tall * 16 / 9, tall);
+            void Draw(string total)
+            {
+                using var g = System.Drawing.Graphics.FromImage(pic); g.Clear(System.Drawing.Color.FromArgb(58, 54, 50)); g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAlias;
+                using var big = new System.Drawing.Font("Arial Narrow", 30 * u, System.Drawing.FontStyle.Bold | System.Drawing.FontStyle.Italic, System.Drawing.GraphicsUnit.Pixel);
+                using var small = new System.Drawing.Font("Arial", 19 * u, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Pixel);
+                g.DrawString("CASH STASH", big, System.Drawing.Brushes.White, 168 * u, 24 * u); g.DrawString("BAG", big, System.Drawing.Brushes.White, 840 * u, 24 * u);
+                using var right = new System.Drawing.StringFormat { Alignment = System.Drawing.StringAlignment.Far };
+                g.DrawString(total, small, System.Drawing.Brushes.LightGray, 780 * u, 30 * u, right); g.DrawString("$39.346", small, System.Drawing.Brushes.LightGray, 1422 * u, 30 * u, right);
+            }
+            var home = Path.Combine(Path.GetTempPath(), "rro-stash-" + Guid.NewGuid().ToString("N")[..6]);
+            var st = new Store(home); var en = new Engine(st, new Ocr()) { GrabScreen = r => pic.Clone(r, pic.PixelFormat) };
+            void Look() => en.ReadAllForTest(new Rectangle(0, 0, pic.Width, pic.Height)).GetAwaiter().GetResult();
+            Draw("$92.258"); Look(); CashTracker.NoteSale(st.Session, 50_000); CashTracker.NoteLogged(st.Session, MoneyKind.Income, 50_000);
+            st.Session.Events.Add(new MoneyEvent { Kind = MoneyKind.Income, Amount = 50_000, Source = "Fence sale" });
+            long netBefore = st.Session.Net; Draw("$142.258"); Look();
+            Check($"stash screen at {tall}p: counts after one look", netBefore == 0 && st.Session.LastStash == 142_258 && st.Session.Net == 50_000 && st.Session.LastBagValue == 39_346, $"{st.Session.LastStash} net {netBefore} > {st.Session.Net} bag {st.Session.LastBagValue}");
+            try { Directory.Delete(home, true); } catch { }
+        }
         Check("runs", runs.Count == 2 && runs[0].Spent == 10000 && runs[0].Income == 100000 && ss.Net == 140000);
 
         var farm = new FarmState { BaseCycleMinutes = { [Rarity.Unknown] = 100 } };

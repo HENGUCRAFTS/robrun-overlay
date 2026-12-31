@@ -13,6 +13,11 @@ public static class PatchNotes
 
     public static readonly IReadOnlyList<Note> All = new Note[]
     {
+        new("0.3.3", new(2026, 12, 31),
+            "Fenced money is at risk until you stash it",
+            "Put it on your laundry table or in Lenny's stash and your net goes up",
+            "Table money is no longer counted twice when you open a shop",
+            "New versions are found within 15 minutes"),
         new("0.3.2", new(2026, 12, 31),
             "Weed farm: no made-up tables, one harvest restarts one table",
             "Collection Table: your set shows up at once, no pointing needed",

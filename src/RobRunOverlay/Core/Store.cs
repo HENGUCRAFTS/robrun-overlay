@@ -55,6 +55,7 @@ public sealed class Store
     private Session? LoadSession(string name)
     {
         var s = Load<Session>(name);
+        if (s != null && CashTracker.Upgrade(s)) Log.Write($"session {name}: cash starts from the next balance seen");
         if (s != null && CashTracker.RepairZeroDrops(s) is > 0 and int n) Log.Write($"session {name}: {n} false $0 balance{(n == 1 ? "" : "s")} taken out, net {s.Net}");
         return s;
     }
@@ -176,7 +177,10 @@ public sealed class Store
             if (cur.LastCash != null) { old.LastCash = cur.LastCash; old.LastCashAt = cur.LastCashAt; }
             if (cur.LastDesk != null) old.LastDesk = cur.LastDesk;
             if (cur.LastBagValue > 0) old.LastBagValue = cur.LastBagValue;
-            old.DeskMoves |= cur.DeskMoves;
+            old.CashAtDesk = cur.CashAtDesk ?? old.CashAtDesk;
+            old.LoggedSince = cur.LastCash != null ? cur.LoggedSince : old.LoggedSince + cur.LoggedSince;
+            old.CashAdjusted |= cur.CashAdjusted;
+            old.Unsecured += cur.Unsecured; old.CashToPickUp = cur.CashToPickUp; old.LastStash = cur.LastStash ?? old.LastStash; old.StashApart = cur.StashApart ?? old.StashApart;
             try { File.Delete(Path.Combine(Dir, "sessions", Settings.LastSessionFile!)); } catch { }
             Settings.LastSessionFile = null;
             Session = old;

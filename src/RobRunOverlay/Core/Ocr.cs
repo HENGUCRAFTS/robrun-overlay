@@ -199,12 +199,28 @@ public sealed class Ocr
         return (await Task.WhenAll(reads)).Select(Joined).ToList();
     }
 
+    /// <summary>A small white figure in the plain font, alone in its picture. Read the way the lime one is.</summary>
+    public async Task<long?> ReadWhiteAmountAsync(Bitmap crop)
+    {
+        // Light becomes lime, which the reader below looks for.
+        using var lime = new Bitmap(crop.Width, crop.Height, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(lime))
+        using (var a = new ImageAttributes())
+        {
+            const float t = 1f / 3;
+            a.SetColorMatrix(new ColorMatrix(new[] { new[] { t, t, 0, 0, 0 }, new[] { t, t, 0, 0, 0 }, new[] { t, t, 0, 0, 0 }, new float[] { 0, 0, 0, 1, 0 }, new float[] { 0, 0, 0, 0, 1 } }));
+            g.DrawImage(crop, new Rectangle(0, 0, crop.Width, crop.Height), 0, 0, crop.Width, crop.Height, GraphicsUnit.Pixel, a);
+        }
+        int pad = Math.Min(crop.Height / 4, 12);
+        return await ReadLimeAmountAsync(lime, new Rectangle(0, pad, crop.Width, crop.Height - pad * 2), widest: 0.72);
+    }
+
     /// <summary>
     /// The laundry table's lime figure. The text reader takes this font's $ for a 5, so the letters are taken apart first:
     /// the $ is the one that sticks out above and below the digits. It is left out, the rest is read with more room between.
     /// How many digits there are is known then, so a reading with another number of them is thrown away.
     /// </summary>
-    public async Task<long?> ReadLimeAmountAsync(Bitmap src, Rectangle local)
+    public async Task<long?> ReadLimeAmountAsync(Bitmap src, Rectangle local, double widest = 0.54)
     {
         local.Inflate(local.Height * 2, (int)(local.Height * 0.45));
         local.Intersect(new Rectangle(0, 0, src.Width, src.Height));
@@ -240,7 +256,7 @@ public sealed class Ocr
             var sign = parts[0]; parts.RemoveAt(0);
             int tall = parts.Max(p => p.Height);
             if (sign.Height < tall * 1.08 || sign.Height > tall * 1.6 || sign.Top <= 0 || sign.Bottom >= h) return null;
-            if (sign.Width > tall * 0.62 || parts.Any(p => p.Width > tall * 0.54)) return null;     // two in one
+            if (sign.Width > tall * (widest + 0.08) || parts.Any(p => p.Width > tall * widest)) return null;     // two in one
             var found = parts.Where(p => p.Height > tall * 0.8).ToList();
             // Dots only where a figure has them: before every third digit from the end.
             int after = 0;

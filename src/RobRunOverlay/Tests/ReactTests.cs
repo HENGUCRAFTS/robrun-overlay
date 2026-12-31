@@ -45,6 +45,8 @@ internal static class ReactTests
                         using var five = raw.Clone(FiveAt, raw.PixelFormat); using var r = Graphics.FromImage(raw);
                         r.DrawImage(five, new Rectangle(NineAt, five.Size));
                     }
+                    // The overlay as it was then is in this picture; its figures are not the game's.
+                    if (file == "desk.png") using (var old = Graphics.FromImage(raw)) old.FillRectangle(Brushes.DimGray, 1636, 0, 364, 124);
                     using var g = Graphics.FromImage(screen);
                     g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(raw, game);
                 }
@@ -57,9 +59,9 @@ internal static class ReactTests
                 Show("shot3_cash.png", spent: true); Read();
                 check($"{at}: buying shows after one read", ses.Net == -40_000 && ses.LastCash == 257_150, Net());
                 ses.LastDesk = 1_462; Show("desk.png"); Read();
-                check($"{at}: money on the laundry table after one read", ses.LastDesk == 11_462 && ses.LastCash == 247_150 && ses.Net == -40_000, Net());
-                ses.LastDesk = 1_462; ses.LastCash = null; e = new Engine(s, new Ocr()) { GrabScreen = r => screen!.Clone(r, screen.PixelFormat) }; Read();
-                check($"{at}: new money on the table is income", ses.Net == -30_000, Net());
+                check($"{at}: money on the laundry table after one read", ses.LastDesk == 11_462 && ses.LastCash == 257_150 && ses.Net == -40_000, Net());
+                ses.LastDesk = 1_462; ses.LastCash = 5_000; Read();
+                check($"{at}: more than you had is income after one read", ses.Net == -40_000 + 6_462 && ses.LastCash == 11_462, Net());
                 s.Farm.Tables.Clear(); Show("growtable.png"); Read(); Read();
                 check($"{at}: a grow table after two reads", s.Farm.Tables.Count == 1 && s.Farm.Tables[0].Planted == 6, $"{s.Farm.Tables.Count} tables");
             }

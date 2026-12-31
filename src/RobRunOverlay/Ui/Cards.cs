@@ -334,7 +334,7 @@ public static class Cards
         Add("SESSION", Fmt.Span(ss.Elapsed), Theme.Text);
         Add("NET", (ss.Net >= 0 ? "+" : "") + Fmt.Money(ss.Net), ss.Net >= 0 ? Theme.Good : Theme.Bad);
         if (ss.PerHour != 0) Add("/HR", Fmt.Money((long)ss.PerHour), Theme.Text);
-        if (ss.LastBagValue > 0) Add("AT RISK", Fmt.Money(ss.LastBagValue), Theme.Gold);
+        if (ss.AtRisk > 0) Add("AT RISK", Fmt.Money(ss.AtRisk), Theme.Gold);
         if (WipeIn(s.Settings) is { } w) Add("WIPE", w.TotalDays >= 1 ? $"{(int)w.TotalDays}d {w.Hours}h" : Fmt.Span(w), w.TotalHours < 12 ? Theme.Bad : Theme.Dim);
 
         var root = new StackPanel();

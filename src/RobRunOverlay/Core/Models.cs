@@ -315,19 +315,39 @@ public sealed class Session
     public DateTime Start { get; set; } = DateTime.Now;
     public List<MoneyEvent> Events { get; set; } = new();
     public long LastBagValue { get; set; }
-    /// <summary>Last cash balance read off the screen (Black Market and other shop screens show it top right).</summary>
+    /// <summary>All cash, carried and on the laundry table: the balance the Black Market shows top right.</summary>
     public long? LastCash { get; set; }
     public DateTime? LastCashAt { get; set; }
-    /// <summary>Clean money in the laundering desk's storage, and cash taken out of it not yet seen in the wallet.</summary>
+    /// <summary>What lies on the laundry table. It is part of LastCash.</summary>
     public long? LastDesk { get; set; }
-    /// <summary>Money was moved between wallet and laundry table, so a wallet of $0 can be right.</summary>
+    /// <summary>What <see cref="LastCash"/> was when the laundry table was last read.</summary>
+    public long? CashAtDesk { get; set; }
+    /// <summary>Income minus expenses logged some other way since the balance was last read.</summary>
+    public long LoggedSince { get; set; }
+    /// <summary>Laundering lowered the balance without an entry.</summary>
+    public bool CashAdjusted { get; set; }
+    /// <summary>LastCash includes the laundry table (since 0.3.3).</summary>
+    public bool CashCountsTable { get; set; }
+    /// <summary>Earned this session and still carried: anyone can take it, so it is no profit yet. Putting it on the laundry table or in Lenny's stash, or spending it, settles it.</summary>
+    public long Unsecured { get; set; }
+    /// <summary>From a fence deal, not seen in the bag yet.</summary>
+    public long CashToPickUp { get; set; }
+    /// <summary>What lies in Lenny's Cash Stash. It is part of LastCash.</summary>
+    public long? LastStash { get; set; }
+    /// <summary>Shops leave the stash out of the balance they show. Null: not found out yet.</summary>
+    public bool? StashApart { get; set; }
+    /// <summary>What is lost on death: the bag (its value counts the cash in it) and cash not picked up yet.</summary>
+    [System.Text.Json.Serialization.JsonIgnore] public long AtRisk => Math.Max(LastBagValue + CashToPickUp, Unsecured);
+    /// <summary>Only written by 0.3.2.</summary>
     public bool DeskMoves { get; set; }
     /// <summary>Last time the overlay saved this session (on a crash, the session ended around here).</summary>
     public DateTime? LastSeen { get; set; }
     /// <summary>Time the overlay was not running inside this session (a resumed session skips the gap).</summary>
     public double PausedMinutes { get; set; }
 
-    public long Earned => Events.Where(e => e.Kind == MoneyKind.Income).Sum(e => e.Amount);
+    private long Income => Events.Where(e => e.Kind == MoneyKind.Income).Sum(e => e.Amount);
+    /// <summary>Income that is safe or was spent.</summary>
+    public long Earned => Income - Math.Clamp(Unsecured, 0, Income);
     public long Spent => Events.Where(e => e.Kind == MoneyKind.Expense).Sum(e => e.Amount);
     public long Net => Earned - Spent;
     public TimeSpan Elapsed => DateTime.Now - Start - TimeSpan.FromMinutes(PausedMinutes);

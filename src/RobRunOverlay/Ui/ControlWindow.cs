@@ -265,7 +265,7 @@ public sealed class ControlWindow : Window
 
     // ------------------------------------------------------------ session
 
-    private TextBlock _time = new(), _net = new(), _hour = new(), _runs = new();
+    private TextBlock _time = new(), _net = new(), _hour = new(), _risk = new(), _runs = new();
     private readonly StackPanel _eventList = new();
     private Border _resume = new();
     private TextBlock _resumeText = new();
@@ -279,11 +279,12 @@ public sealed class ControlWindow : Window
 
     private UIElement SessionPage()
     {
-        var p = Page("Session", "A new session starts each time you open the overlay. Fence sales and buys are counted for you.");
+        var p = Page("Session", "A new session starts each time you open the overlay. Fenced money counts once it is on your laundry table or in Lenny's stash.");
 
-        var tiles = new UniformGrid { Columns = 4, Margin = new Thickness(0, 0, -10, 0) };
+        var tiles = new UniformGrid { Columns = 5, Margin = new Thickness(0, 0, -10, 0) };
         tiles.Children.Add(Kit.Stat("Time", out _time));
         tiles.Children.Add(Kit.Stat("Net", out _net));
+        tiles.Children.Add(Kit.Stat("At risk", out _risk));
         tiles.Children.Add(Kit.Stat("Per hour", out _hour));
         tiles.Children.Add(Kit.Stat("Runs", out _runs));
         p.Children.Add(tiles);
@@ -396,6 +397,8 @@ public sealed class ControlWindow : Window
         _time.Text = Fmt.Span(ss.Elapsed);
         _net.Text = (ss.Net >= 0 ? "+" : "") + Fmt.Money(ss.Net);
         _net.Foreground = ss.Net >= 0 ? Theme.Good : Theme.Bad;
+        _risk.Text = Fmt.Money(ss.AtRisk);
+        _risk.Foreground = ss.AtRisk > 0 ? Theme.Gold : Theme.Dim;
         _hour.Text = Fmt.Money((long)ss.PerHour);
         _runs.Text = ss.Runs().Count.ToString();
         _eventList.Children.Clear();

@@ -259,6 +259,29 @@ public static class ScreenReader
                     .OrderByDescending(l => l.WordHeight).FirstOrDefault();
     }
 
+    public static bool IsStashTitle(string? text) => Regex.Replace((text ?? "").ToUpperInvariant(), "[^A-Z0-9]", "") is { Length: >= 7 and <= 11 } t && Store.Levenshtein("CASHSTASH", t) <= 2;
+
+    /// <summary>Where that title would be, measured from the figures in the top row: the slanted title itself is not always found.</summary>
+    public static IEnumerable<Rectangle> StashTitleSpots(List<OcrLine> lines, double ui, int top)
+    {
+        foreach (var l in lines.Where(l => l.Box.Top - top < 70 * ui && l.Box.Height < 40 * ui && Regex.IsMatch(l.Text, @"^\W*\w?\d{1,3}([.,]\d{3})+")))
+            yield return new Rectangle(l.Box.Left - (int)(527 * ui), l.Box.Top + l.Box.Height / 2 - (int)(15 * ui), (int)(126 * ui), (int)(30 * ui));
+    }
+
+    public static (Rectangle Stash, Rectangle Bag) StashStrips(Rectangle title, double ui)
+    {
+        int mid = title.Top + title.Height / 2, half = (int)(20 * ui);
+        Rectangle Strip(int from, int to) => Rectangle.FromLTRB(title.Left + (int)(from * ui), mid - half, title.Left + (int)(to * ui), mid + half);
+        return (Strip(440, 640), Strip(1080, 1256));
+    }
+
+    /// <summary>Lenny's CASH STASH screen: the strip right of that title, where its total stands, and the bag's beside it. Empty when it is not open.</summary>
+    public static (Rectangle Stash, Rectangle Bag) StashTotalBox(List<OcrLine> lines, double ui)
+    {
+        var title = lines.FirstOrDefault(l => l.Box.Height > 18 * ui && IsStashTitle(l.Text));
+        return title == null ? default : StashStrips(title.Box, ui);
+    }
+
     /// <summary>The TAKE button under it. Its own word is in the display font, so its place is measured from the plain words above.</summary>
     public static Rectangle DeskTakeButton(List<OcrLine> lines, double ui)
     {
@@ -341,7 +364,7 @@ public static class ScreenReader
                 fence = true;
                 deal = FindMoney(l.Text) ?? FindMoney(SameRowText(lines, l)) ?? deal;
             }
-            if (u.Contains("FENCE") || u.Contains("STOLEN GOODS") || u.Contains("SALES BONUS")) fence = true;
+            if (u.Contains("FENCE") || u.Contains("STOLEN GOODS") || Regex.IsMatch(u, @"\bSALES? BONUS")) fence = true;
             var bm = Regex.Match(u, @"BONUS\s*\+?\s*(\d{1,2})\s*%");
             if (bm.Success) bonus = int.Parse(bm.Groups[1].Value);
             if (Regex.IsMatch(u, @"^\s*BA[GC6]\b") || u.Trim() == "8AG")
@@ -351,7 +374,60 @@ public static class ScreenReader
             if (l.WordHeight >= MedianHeight(lines) * 1.45 && l.Text.Trim().Length >= 3 && !l.Text.Contains('$'))
                 headers.Add((l.Text.Trim(), l.Box));
         }
+        if (DealRows(lines) is { } rows) { fence = true; deal = rows.Deal ?? deal; bonus ??= rows.Bonus; }
         return new ScreenFacts(deal, dealBtn, bonus, bag, fence, headers);
+    }
+
+    /// <summary>
+    /// The fence's "Item Cost $10.056 / Sale bonus +35% $3.520". They are in the plain font, unlike the DEAL AMOUNT under them.
+    /// The bonus has to fit its percentage, so a misread digit shows; Deal is null then. Null when the rows are not there.
+    /// </summary>
+    public static (long? Deal, int? Bonus)? DealRows(List<OcrLine> lines)
+    {
+        long? Money(OcrLine l) => FindMoney(l.Text) ?? FindMoney(SameRowText(lines, l));
+        var cost = lines.FirstOrDefault(l => Regex.IsMatch(l.Upper, @"^\s*ITEM\s+COST\b"));
+        var sale = lines.FirstOrDefault(l => Regex.IsMatch(l.Upper, @"^\s*SALES?\s+BONUS\b"));
+        if (cost == null) return null;
+        var m = sale == null ? Match.Empty : Regex.Match(sale.Text + " " + SameRowText(lines, sale), @"\+\s*(\d{1,2})\s*%");
+        int? pct = m.Success ? int.Parse(m.Groups[1].Value) : null;
+        if (Money(cost) is not long c) return (null, pct);
+        if (c == 0) return (0, pct);
+        if (sale == null || pct == null || Money(sale) is not long extra || Math.Abs(extra - c * pct.Value / 100.0) > 2) return (null, pct);
+        return (c + extra, pct);
+    }
+
+    /// <summary>
+    /// The same two rows from larger readings of that box (<paramref name="box"/>), by their place: labels are misread more often than
+    /// figures. All readings are tried until a cost, a bonus and its percentage fit together. The percentage may come from elsewhere on the screen.
+    /// </summary>
+    public static (long? Deal, int? Bonus) DealFromBox(IEnumerable<List<OcrLine>> readings, Rectangle box, int? knownBonus)
+    {
+        var costs = new List<long>(); var extras = new List<long>(); var pcts = new List<int>();
+        foreach (var l in readings.SelectMany(r => r))
+        {
+            double y = (l.Box.Top + l.Box.Height / 2.0 - box.Top) / box.Height;
+            int row = y is > 0.12 and < 0.35 ? 0 : y is > 0.36 and < 0.58 ? 1 : -1;
+            if (row < 0) continue;
+            if (FindMoney(l.Text) is long v && l.Box.Right > box.Left + box.Width * 0.8) (row == 0 ? costs : extras).Add(v);
+            if (row == 1 && Regex.Match(l.Text, @"(\d{1,2})\s*%") is { Success: true } m) pcts.Add(int.Parse(m.Groups[1].Value));
+        }
+        if (knownBonus is int k) pcts.Add(k);
+        foreach (int p in pcts.Distinct())
+            foreach (long c in costs.Distinct())
+                foreach (long e in extras.Distinct())
+                    if (c > 0 && Math.Abs(e - c * p / 100.0) < 1) return (c + e, p);
+        return (costs.Count > 0 && costs.All(c => c == 0) ? 0 : null, null);
+    }
+
+    /// <summary>The COMPLETE DEAL button under those rows. Its lettering is often misread, its place is always the same.</summary>
+    public static Rectangle DealButtonAt(Rectangle box, double ui) => new(box.X, box.Y + (int)(128 * ui), box.Width, (int)(50 * ui));
+
+    /// <summary>Where the fence's three rows are, when this looks like its screen: from its FENCE title or any of the rows. Empty when not.</summary>
+    public static Rectangle DealBox(List<OcrLine> lines, Rectangle game, double ui)
+    {
+        var at = new Rectangle((int)(game.Left + game.Width / 2.0 - 352 * ui), game.Top + (int)(745 * ui), (int)(462 * ui), (int)(105 * ui));
+        bool seen = lines.Any(l => l.Box.IntersectsWith(at) && l.Box.Width < at.Width && Regex.IsMatch(l.Upper, @"^\s*(ITEM\b|SALES?\b|DEAL\b)|\bAMOUNT\b|\bCOST\b"));
+        return seen ? Rectangle.Intersect(at, game) : Rectangle.Empty;
     }
 
     private static string SameRowText(List<OcrLine> lines, OcrLine anchor)

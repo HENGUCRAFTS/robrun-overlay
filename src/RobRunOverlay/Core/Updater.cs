@@ -84,7 +84,7 @@ public sealed class Updater
 
     private void Set(UpdateState s) { State = s; try { Changed?.Invoke(); } catch (Exception ex) { Log.Write("update ui: " + ex.Message); } }
 
-    /// <summary>First check shortly after start, then every three hours, while <paramref name="enabled"/> says so.</summary>
+    /// <summary>First check shortly after start, then every 15 minutes (GitHub allows 60 questions an hour per address), while <paramref name="enabled"/> says so.</summary>
     public async Task RunAsync(Func<bool> enabled, CancellationToken ct)
     {
         if (_mgr == null) return;
@@ -94,7 +94,7 @@ public sealed class Updater
             while (!ct.IsCancellationRequested)
             {
                 if (enabled()) await CheckAsync();
-                await Task.Delay(TimeSpan.FromHours(3), ct);
+                await Task.Delay(TimeSpan.FromMinutes(15), ct);
             }
         }
         catch (OperationCanceledException) { }
@@ -115,6 +115,7 @@ public sealed class Updater
                 Set(before._info != null ? UpdateState.Ready : UpdateState.UpToDate);
                 return before._info != null;
             }
+            if (before._info != null && before.NewVersion == info.TargetFullRelease.Version.ToString()) { Set(UpdateState.Ready); return true; }     // already here
             NewVersion = info.TargetFullRelease.Version.ToString();
             Notes = info.TargetFullRelease.NotesMarkdown ?? "";
             Set(UpdateState.Downloading);
