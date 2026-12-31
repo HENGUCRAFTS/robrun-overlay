@@ -103,35 +103,96 @@ public static class FarmTimer
     /// <summary>A table this far along counts as due when a harvest is seen: the timer can be a few minutes off.</summary>
     public const double Due = 0.85;
 
+    /// <summary>Not even with every boost can a plant be ready sooner than this share of the grow time without boosts.</summary>
+    private const double Soonest = 0.6;
+
+    /// <summary>Has this slot grown long enough that it could be ready by now, whatever boosts the table has? Never timed: could be.</summary>
+    private static bool CouldBeReady(FarmState f, FarmTable t, int i, DateTime now) =>
+        t.Slots[i] != Rarity.Unknown && (t.PlantedAt[i] is not DateTime at || now - at >= TimeSpan.FromMinutes(Math.Min(Soonest * BaseMinutes(f), Due * Cycle(f, t).TotalMinutes)));
+
+    /// <summary>Time grown as a share of the table's cycle, over 1 when overdue. Null when nothing on it is timed.</summary>
+    private static double? Grown(FarmState f, FarmTable t, DateTime now) =>
+        Enumerable.Range(0, SlotCount).Where(i => t.Slots[i] != Rarity.Unknown && t.PlantedAt[i] != null).Select(i => (double?)((now - t.PlantedAt[i]!.Value) / Cycle(f, t))).DefaultIfEmpty(null).Max();
+
     /// <summary>
-    /// A harvest was seen on screen, but not at which table. It was one that was due, so every due table starts over now;
-    /// tables still growing are left alone. More harvests in the same visit move the tables already started to the
-    /// latest one, so "ready" is never shown too early. Nothing due (the timer was off): the most grown table it is.
-    /// Returns the tables whose timer changed; <paramref name="first"/> is true for the first harvest of a visit.
+    /// A harvest was seen on screen, but not at which table. One bar is one table, so exactly one starts over: the one
+    /// just looked at when it is ready (<paramref name="near"/>), else the most overdue, else the one that could be ready
+    /// soonest. A guess can be put right later, see <see cref="CheckRound"/>. Null when no table can have been ready:
+    /// it was one the overlay does not know. <paramref name="first"/> is true for the first harvest of a visit.
     /// </summary>
-    public static List<FarmTable> HarvestSeen(FarmState f, HashSet<FarmTable> round, DateTime last, DateTime now, out bool first)
+    public static FarmTable? HarvestSeen(FarmState f, HarvestRound round, DateTime now, out bool first, FarmTable? near = null)
     {
-        first = now - last > Round;
-        if (first) round.Clear();
-        round.IntersectWith(f.Tables);
-        double? Grown(FarmTable t) => Enumerable.Range(0, SlotCount).Select(i => SlotProgress(f, t, i, now)).Where(p => p != null).DefaultIfEmpty(null).Max();
-        var rest = f.Tables.Where(t => !round.Contains(t) && t.Slots.Any(s => s != Rarity.Unknown)).Select(t => (Table: t, P: Grown(t))).ToList();
-        // A table that was never timed starts with the first harvest seen.
-        var hit = rest.Where(x => x.P is null or >= Due).Select(x => x.Table).ToList();
-        if (hit.Count == 0 && round.Count == 0 && rest.Count > 0)
-        {
-            double top = rest.Max(x => x.P!.Value);
-            hit = rest.Where(x => x.P >= top - 0.03).Select(x => x.Table).ToList();
-        }
-        foreach (var t in hit) round.Add(t);
-        foreach (var t in round) HarvestTable(f, t, now);
-        if (first && round.Count > 0)
+        first = now - round.Last > Round;
+        if (first) { round.Guesses.Clear(); round.NotThese.Clear(); round.Count = 0; }
+        round.Last = now; round.Count++;
+        f.MostHarvests = Math.Min(f.MaxTables, Math.Max(f.MostHarvests, round.Count));
+        round.Guesses.RemoveAll(g => !f.Tables.Contains(g.Table));
+        var hit = Pick(f, round, now, near, round.Guesses.Count == 0);
+        if (hit != null) Start(f, round, hit, now);
+        if (first && hit != null)
         {
             f.LastHarvest = now; f.HarvestLog.Add(now);
             if (f.HarvestLog.Count > 200) f.HarvestLog.RemoveRange(0, f.HarvestLog.Count - 200);
         }
-        return round.ToList();
+        return hit;
     }
+
+    private static FarmTable? Pick(FarmState f, HarvestRound round, DateTime now, FarmTable? near, bool any)
+    {
+        foreach (var t in f.Tables) Normalize(t);
+        var rest = f.Tables.Where(t => t.Planted > 0 && round.Guesses.All(g => g.Table != t)).Select(t => (Table: t, Grown: Grown(f, t, now))).ToList();
+        var can = rest.Where(x => Enumerable.Range(0, SlotCount).Any(i => CouldBeReady(f, x.Table, i, now))).ToList();
+        if (near != null && can.Any(x => x.Table == near && x.Grown is null or >= 0.97)) return near;
+        var due = can.Where(x => x.Grown >= Due).OrderByDescending(x => x.Grown).ToList();
+        if (due.Count > 0) return due[0].Table;
+        if (can.Count > 0) return can.OrderByDescending(x => x.Grown ?? 9).First().Table;
+        // Nothing can be ready, but something was harvested: the timer was far off. The most grown table it is.
+        return any ? rest.OrderByDescending(x => x.Grown).Select(x => x.Table).FirstOrDefault() : null;
+    }
+
+    /// <summary>Starts a table over. Plants put in too recently to be ready stay as they are: a harvest leaves them.</summary>
+    private static void Start(FarmState f, HarvestRound round, FarmTable t, DateTime at, bool sure = false)
+    {
+        round.Guesses.Add(new HarvestGuess(t, t.PlantedAt.ToList(), at) { Sure = sure });
+        var ripe = Enumerable.Range(0, SlotCount).Where(i => CouldBeReady(f, t, i, at)).ToList();
+        if (ripe.Count == 0) { HarvestTable(f, t, at); return; }
+        foreach (int i in ripe) t.PlantedAt[i] = at;
+        for (int i = 0; i < t.LastRead.Count; i++) t.LastRead[i] = null;
+        t.LastReadAt = null;
+    }
+
+    /// <summary>
+    /// A grow table opened during a visit shows whether the right table was started. Still nearly grown: it was not this
+    /// one, so the harvest goes to the next best. Started over although another was picked: that one gets its time back.
+    /// Returns what was put right, for the log.
+    /// </summary>
+    public static string? CheckRound(FarmState f, HarvestRound round, ReadResult res, IReadOnlyList<SlotRead> read, DateTime now)
+    {
+        if (res.Table is not { } t || read.Count == 0 || now - round.Last > Round || round.Guesses.Count == 0) return null;
+        if (round.Guesses.FirstOrDefault(g => g.Table == t) is { } mine)
+        {
+            double since = (now - mine.At) / Cycle(f, t);
+            if (read.Any(r => r.Progress <= since + 0.08)) { mine.Sure = true; return null; }
+            if (read.Any(r => r.Progress <= since + 0.15)) return null;
+            round.Guesses.Remove(mine); round.NotThese.Add(t);
+            var next = f.Tables.Where(x => !round.NotThese.Contains(x)).ToList() is { Count: > 0 } left ? PickFrom(f, round, left, mine.At) : null;
+            if (next != null) Start(f, round, next, mine.At);
+            return $"{t.Name} was not harvested" + (next != null ? $", {next.Name} was" : "");
+        }
+        if (res.What != "restarted") return null;
+        // Harvested, but another table was picked for it.
+        var wrong = round.Guesses.Count >= round.Count ? round.Guesses.LastOrDefault(g => !g.Sure) : null;
+        if (wrong != null)
+        {
+            for (int i = 0; i < SlotCount; i++) if (wrong.Table.Slots[i] != Rarity.Unknown) wrong.Table.PlantedAt[i] = wrong.Before[i];
+            round.Guesses.Remove(wrong);
+        }
+        round.Guesses.Add(new HarvestGuess(t, t.PlantedAt.ToList(), round.Last) { Sure = true });
+        return wrong == null ? null : $"{t.Name} was harvested, not {wrong.Table.Name}";
+    }
+
+    private static FarmTable? PickFrom(FarmState f, HarvestRound round, List<FarmTable> tables, DateTime at) =>
+        Pick(new FarmState { Tables = tables, GrowMinutes = f.GrowMinutes, BaseCycleMinutes = f.BaseCycleMinutes }, round, at, null, false);
 
     /// <summary>Put a plant in a slot (or clear it with Unknown). A new plant starts growing now.</summary>
     public static void SetSlot(FarmTable t, int i, Rarity r, DateTime now)
@@ -180,103 +241,120 @@ public static class FarmTimer
     /// <summary>Learned base grow times outside this range are treated as misreads.</summary>
     public const double MinGrow = 10, MaxGrow = 240;
 
+    /// <summary>A table read this recently, with nothing covered, still looks the same: plants only change while its screen is open.</summary>
+    private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(10);
+
     /// <summary>
-    /// Applies a grow table read: finds the table it belongs to (same plants in the same holes, bars where the timer
-    /// says they should be), corrects that table's planted times from the bars and learns the base grow time.
-    /// No match: adds a table while there is room, else changes nothing (What = "none").
+    /// Applies a grow table read: finds the table it belongs to, takes over its plants and corrects its planted times
+    /// from the bars. <paramref name="whole"/> is false when something (an item box, the mouse) may hide plants: then
+    /// only what was seen counts, and nothing is added or removed. <paramref name="held"/> is the table whose screen has
+    /// been open since the last read: it is that one, whatever was planted or taken. Only a whole read that fits no
+    /// table adds one. What = "none" when it could not be told.
     /// </summary>
-    public static ReadResult ApplyRead(FarmState f, IReadOnlyList<SlotRead> read, DateTime now)
+    public static ReadResult ApplyRead(FarmState f, IReadOnlyList<SlotRead> read, DateTime now, bool whole = true, FarmTable? held = null)
     {
         var obs = new Rarity[SlotCount]; var bar = new double?[SlotCount];
         foreach (var r in read)
             if (r.Slot >= 0 && r.Slot < SlotCount && r.Rarity != Rarity.Unknown && bar[r.Slot] == null) { obs[r.Slot] = r.Rarity; bar[r.Slot] = Math.Clamp(r.Progress, 0, 1); }
         if (bar.All(b => b == null)) return new ReadResult(null, "none", null);
+        foreach (var t in f.Tables) Normalize(t);
 
-        FarmTable? best = null; int[]? bestMap = null; double bestScore = double.MaxValue; bool bestRestart = false;
-        foreach (var t in f.Tables)
+        FarmTable? best; Likeness? like;
+        if (held != null && f.Tables.Contains(held)) { best = held; like = Compare(f, held, obs, bar, whole, now); }
+        else
         {
-            Normalize(t);
-            if (Match(f, t, obs, bar, now) is not { } m) continue;
-            if (m.Score < bestScore) { best = t; bestMap = m.Map; bestScore = m.Score; bestRestart = m.Restart; }
+            var fits = f.Tables.Select(t => (Table: t, Like: Compare(f, t, obs, bar, whole, now))).Where(x => Fits(f, x.Table, x.Like, whole, now)).OrderBy(x => x.Like.Score).ToList();
+            // Half a look that suits two tables equally well says nothing.
+            if (!whole && fits.Count > 1 && fits[1].Like.Score - fits[0].Like.Score < 0.05) fits.Clear();
+            best = fits.Count > 0 ? fits[0].Table : null; like = fits.Count > 0 ? fits[0].Like : null;
         }
 
-        if (best == null)
+        var straight = Enumerable.Range(0, SlotCount).Select(i => bar[i] != null ? i : -1).ToArray();
+        if (best == null || like == null)
         {
-            if (f.Tables.Count >= f.MaxTables) return new ReadResult(null, "none", null);
+            if (!whole || f.Tables.Count >= f.MaxTables) return new ReadResult(null, "none", null);
             int no = 1;
             while (f.Tables.Any(x => x.Name == $"Table {no}")) no++;
             var nt = new FarmTable { Name = $"Table {no}" };
             Normalize(nt);
             for (int i = 0; i < SlotCount; i++) nt.Slots[i] = obs[i];
-            f.Tables.Add(nt);
-            SetFromBars(f, nt, Enumerable.Range(0, SlotCount).Select(i => bar[i] != null ? i : -1).ToArray(), bar, now);
-            Anchor(nt, Enumerable.Range(0, SlotCount).Select(i => bar[i] != null ? i : -1).ToArray(), bar, now);
+            int at = f.Tables.FindIndex(x => NameNumber(x.Name) > no);
+            f.Tables.Insert(at < 0 ? f.Tables.Count : at, nt);
+            SetFromBars(f, nt, straight, bar, now);
+            Anchor(nt, straight, bar, now);
+            nt.SettledAt = now;
             return new ReadResult(nt, "new", null);
         }
 
-        var t2 = best; var map = bestMap!;
-        if (!t2.Manual)
+        var map = like.Map;
+        if (whole)
         {
-            // Re-lay the table out as read: each slot's timer and last bar move with its plant.
-            var oldAt = t2.PlantedAt.ToList(); var oldLast = t2.LastRead.ToList();
+            // The game's own screen is right: take the plants over as read. Each plant's timer and last bar move with it.
+            var oldAt = best.PlantedAt.ToList(); var oldLast = best.LastRead.ToList();
             var newAt = new DateTime?[SlotCount]; var newLast = new double?[SlotCount];
             for (int ts = 0; ts < SlotCount; ts++) if (map[ts] >= 0) { newAt[map[ts]] = oldAt[ts]; newLast[map[ts]] = oldLast[ts]; }
-            for (int i = 0; i < SlotCount; i++) { t2.Slots[i] = obs[i]; t2.PlantedAt[i] = obs[i] == Rarity.Unknown ? null : newAt[i]; t2.LastRead[i] = newLast[i]; }
-            map = Enumerable.Range(0, SlotCount).Select(i => bar[i] != null ? i : -1).ToArray();
+            for (int i = 0; i < SlotCount; i++) { best.Slots[i] = obs[i]; best.PlantedAt[i] = newAt[i]; best.LastRead[i] = newLast[i]; }
+            best.Manual = false;
+            map = straight;
         }
+        best.SettledAt = whole ? now : null;
 
         double? learned = null;
-        if (bestRestart) Anchor(t2, map, bar, now);
-        else learned = Learn(f, t2, map, bar, now);
-        SetFromBars(f, t2, map, bar, now);
-        return new ReadResult(t2, bestRestart ? "restarted" : "matched", learned);
+        if (like.Restart) Anchor(best, map, bar, now);
+        else learned = Learn(f, best, map, bar, now);
+        SetFromBars(f, best, map, bar, now);
+        return new ReadResult(best, like.Restart ? "restarted" : "matched", learned);
     }
 
-    private sealed record MatchInfo(int[] Map, double Score, bool Restart);
-
-    /// <summary>
-    /// How well a read fits a table. Map[tableSlot] = read slot (or -1). Same plants in the same holes scores 0, the same
-    /// plants in other holes 0.5 (a hand-made layout, or one from before slots were known), one plant different 1.0
-    /// (tables not set by hand only, and only when the timer agrees). The timer's error is added on top.
-    /// </summary>
-    private static MatchInfo? Match(FarmState f, FarmTable t, Rarity[] obs, double?[] bar, DateTime now)
+    /// <summary>Map[tableSlot] = read slot (or -1). Differ = holes that do not agree. Error = how far the bars are from the timer (null: not timed).</summary>
+    private sealed record Likeness(int[] Map, int Paired, int Differ, double? Error, bool Restart)
     {
-        var map = Enumerable.Repeat(-1, SlotCount).ToArray();
-        var usedRead = new bool[SlotCount];
-        for (int i = 0; i < SlotCount; i++)
-            if (t.Slots[i] != Rarity.Unknown && t.Slots[i] == obs[i]) { map[i] = i; usedRead[i] = true; }
-        for (int ts = 0; ts < SlotCount; ts++)
-        {
-            if (map[ts] >= 0 || t.Slots[ts] == Rarity.Unknown) continue;
-            for (int rs = 0; rs < SlotCount; rs++)
-                if (!usedRead[rs] && obs[rs] == t.Slots[ts]) { map[ts] = rs; usedRead[rs] = true; break; }
-        }
-        int tablePlanted = t.Slots.Count(s => s != Rarity.Unknown), readPlanted = obs.Count(s => s != Rarity.Unknown);
-        int paired = map.Count(m => m >= 0);
-        bool exact = Enumerable.Range(0, SlotCount).All(i => t.Slots[i] == obs[i]);
-        bool sameMix = paired == tablePlanted && paired == readPlanted;
-        int differ = Math.Max(tablePlanted, readPlanted) - paired;
-        double baseScore;
-        if (exact) baseScore = 0;
-        else if (sameMix) baseScore = 0.5;
-        else if (!t.Manual && differ == 1 && Math.Abs(tablePlanted - readPlanted) <= 1) baseScore = 1.0;
-        else return null;
+        public double Score => Differ * 0.35 + (Restart ? 0.1 : Math.Min(Error ?? 0.3, 0.5));
+        public bool OnTime => Restart || Error <= 0.12;
+    }
 
-        // Timer check over the paired slots.
-        var errs = new List<double>(); bool allReady = true, allLow = true;
+    private static Likeness Compare(FarmState f, FarmTable t, Rarity[] obs, double?[] bar, bool whole, DateTime now)
+    {
+        var map = Enumerable.Range(0, SlotCount).Select(i => t.Slots[i] != Rarity.Unknown && t.Slots[i] == obs[i] ? i : -1).ToArray();
+        int differ = Enumerable.Range(0, SlotCount).Count(i => t.Slots[i] != obs[i] && (whole || obs[i] != Rarity.Unknown));
+        if (differ > 0 && whole)
+        {
+            // The same plants in other holes. A table laid out by hand does not have to match hole by hole.
+            var loose = map.ToArray();
+            for (int ts = 0; ts < SlotCount; ts++)
+                if (loose[ts] < 0 && t.Slots[ts] != Rarity.Unknown)
+                    loose[ts] = Enumerable.Range(0, SlotCount).Where(rs => obs[rs] == t.Slots[ts] && !loose.Contains(rs)).DefaultIfEmpty(-1).First();
+            int mix = Math.Max(t.Planted, obs.Count(o => o != Rarity.Unknown)) - loose.Count(m => m >= 0);
+            if (t.Manual && mix < differ || mix == 0) { map = loose; differ = t.Manual ? mix : 1; }
+        }
+
+        var errs = new List<double>(); bool couldBe = true, low = true;
         for (int ts = 0; ts < SlotCount; ts++)
         {
             if (map[ts] < 0) continue;
             double o = bar[map[ts]]!.Value;
-            if (o >= 0.15) allLow = false;
-            if (SlotProgress(f, t, ts, now) is not double p) { allReady = false; continue; }
-            if (p < Full) allReady = false;
+            if (o >= 0.15) low = false;
+            if (SlotProgress(f, t, ts, now) is not double p) { couldBe = false; continue; }
+            if (!CouldBeReady(f, t, ts, now)) couldBe = false;
             errs.Add(o >= Full ? (p >= 0.9 ? 0 : 1 - p) : Math.Abs(p - o));
         }
-        bool restart = errs.Count > 0 && allReady && allLow;   // was predicted ready, bars back near 0: harvested and replanted
-        double err = restart ? 0.1 : errs.Count > 0 ? errs.Average() : 0.3;
-        if (baseScore >= 1.0 && (errs.Count == 0 || err > 0.2)) return null;
-        return new MatchInfo(map, baseScore + err, restart);
+        double? error = errs.Count > 0 ? errs.Average() : null;
+        // Long enough since the start to have been ready, and the bars are back near 0: harvested.
+        bool restart = errs.Count > 0 && couldBe && low && error > 0.12;
+        return new Likeness(map, map.Count(m => m >= 0), differ, error, restart);
+    }
+
+    /// <summary>
+    /// Can this read be that table? One seen in full a moment ago has the same plants, and bars where they should be. For
+    /// the rest, a plant or two may have been swapped unseen; more only when no further table is expected.
+    /// </summary>
+    private static bool Fits(FarmState f, FarmTable t, Likeness like, bool whole, DateTime now)
+    {
+        if (like.Paired == 0) return false;
+        if (!whole) return like.Differ == 0 && (like.OnTime || like.Error == null && f.Tables.Count == 1);
+        bool all = f.MostHarvests > 0 && f.Tables.Count >= f.MostHarvests;     // as many as were ever harvested in one visit
+        if (t.SettledAt is DateTime s && now - s < Fresh) return like.Differ <= (all ? 1 : 0) && (like.OnTime || like.Error == null);
+        return like.Differ <= 1 || like.OnTime && like.Differ <= (all ? 3 : 2) && like.Paired >= 2;
     }
 
     /// <summary>Planted times from the bars: now minus the grown share of a cycle. A full bar keeps a timer that already says ready.</summary>
@@ -321,6 +399,8 @@ public static class FarmTimer
         Anchor(t, map, bar, now);
         double measured = minutes / gain * (1 + t.SpeedBonus);
         if (measured < MinGrow || measured > MaxGrow) return null;
+        // Boosts never read: a table that grows faster than expected has some, which says nothing about the grow time itself.
+        if (f.GrowMinutesLearned && !t.ModsRead && Math.Abs(measured / f.GrowMinutes - 1) > 0.08) return null;
         f.GrowMinutes = f.GrowMinutesLearned ? 0.7 * f.GrowMinutes + 0.3 * measured : measured;
         f.GrowMinutesLearned = true;
         return measured;
@@ -365,9 +445,35 @@ public static class FarmTimer
         f.Version = 3;
     }
 
+    /// <summary>
+    /// Version 3 to 4: version 3 could make a table out of one or two plants when an item box covered the rest. Those
+    /// left-overs go; a real one comes back the next time it is opened. What stays is taken as all the tables there are.
+    /// </summary>
+    public static void Tidy(FarmState f)
+    {
+        if (f.Version >= 4) return;
+        var keep = f.Tables.Where(t => t.Manual || t.Planted > 2).ToList();
+        if (keep.Count > 0) f.Tables = keep;
+        f.Tables = f.Tables.OrderBy(t => NameNumber(t.Name)).ToList();
+        f.MostHarvests = f.Tables.Count;
+        f.Version = 4;
+    }
+
     private static int NameNumber(string name)
     {
         var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"\d+");
         return m.Success && int.TryParse(m.Value, out var v) ? v : int.MaxValue;
     }
+}
+
+/// <summary>One harvest and the table it was given to. Before = its planted times, to give back when it was another one.</summary>
+public sealed record HarvestGuess(FarmTable Table, List<DateTime?> Before, DateTime At) { public bool Sure { get; set; } }
+
+/// <summary>The harvests of one visit to the farm.</summary>
+public sealed class HarvestRound
+{
+    public List<HarvestGuess> Guesses { get; } = new();
+    public HashSet<FarmTable> NotThese { get; } = new();
+    public DateTime Last { get; set; } = DateTime.MinValue;
+    public int Count { get; set; }
 }

@@ -9,8 +9,9 @@ using System.Threading.Tasks;
 namespace RobRunOverlay.Core;
 
 /// <summary>
-/// Pictures for the farm editor and the collection list. Those in seed\icons ship with the app; others are cut from the
-/// player's own screen and saved under data\icons. Nothing is taken from the game's files.
+/// Pictures for the farm editor and the collection list. Best are named ones in a "pictures" folder next to data\icons or
+/// in seed: one PNG per item, called as in the game ("Fan.png", "eclipse-bottle.png"). Else those in seed\icons, which
+/// ship with the app, and those cut from the player's own screen, saved under data\icons.
 /// Farm keys: "plant-Uncommon", "plant-Epic", "plant-Legendary", "boost-0" (UV lamp), "boost-1" (pump), "boost-2" (fan).
 /// Items: "item-" and the name, see <see cref="ItemKey"/>.
 /// </summary>
@@ -39,7 +40,59 @@ public static class Icons
 
     public static void Init(string dir)
     {
-        lock (Gate) { _dir = dir; Saved.Clear(); Pending.Clear(); Refused.Clear(); Cache.Clear(); }
+        lock (Gate) { _dir = dir; Saved.Clear(); Pending.Clear(); Refused.Clear(); Cache.Clear(); Arts.Clear(); _named = null; }
+    }
+
+    /// <summary>Farm pictures go by the names the game has for them.</summary>
+    private static readonly Dictionary<string, string[]> FarmNames = new()
+    {
+        ["item-growing-bush"] = new[] { "plant-Uncommon", "plant-Epic", "plant-Legendary" }, ["item-mature-bush"] = new[] { Ripe },
+        ["item-uv-lamp"] = new[] { "boost-0" }, ["item-water-pump"] = new[] { "boost-1" }, ["item-fan"] = new[] { "boost-2" },
+    };
+    /// <summary>A plant that is ready to harvest. Only there with a "Mature Bush" picture.</summary>
+    public const string Ripe = "plant-ripe";
+    private static Dictionary<string, string>? _named;
+    private static readonly Dictionary<string, ItemArt?> Arts = new();
+
+    /// <summary>The named pictures that come with the app. Tests of the other ways turn this off.</summary>
+    internal static string ShippedPictures = Path.Combine(AppContext.BaseDirectory, "seed", "pictures");
+
+    /// <summary>The player's folder for named pictures.</summary>
+    public static string PicturesDir => Path.Combine(Path.GetDirectoryName(Dir.TrimEnd('\\', '/')) ?? Dir, "pictures");
+
+    /// <summary>The named picture for a key, or null. The folders are looked through once.</summary>
+    private static string? Named(string key)
+    {
+        lock (Gate)
+        {
+            if (_named == null)
+            {
+                _named = new();
+                foreach (var folder in new[] { PicturesDir, ShippedPictures })
+                    try
+                    {
+                        if (!Directory.Exists(folder)) continue;
+                        foreach (var f in Directory.GetFiles(folder, "*.png", SearchOption.AllDirectories))
+                        {
+                            string k = ItemKey(Path.GetFileNameWithoutExtension(f));
+                            foreach (var to in FarmNames.GetValueOrDefault(k) ?? new[] { k }) _named.TryAdd(to, f);
+                        }
+                    }
+                    catch (Exception ex) { Log.Write("pictures: " + ex.Message); }
+            }
+            return _named.GetValueOrDefault(key);
+        }
+    }
+
+    /// <summary>An item's named picture prepared for finding it on screen, or null. Pictures cut from the screen are too rough for that.</summary>
+    public static ItemArt? Art(string name)
+    {
+        string key = ItemKey(name);
+        lock (Gate) if (Arts.TryGetValue(key, out var had)) return had;
+        ItemArt? art = null;
+        try { if (Named(key) is { } f) { using var b = new Bitmap(f); art = new ItemArt(b); } }
+        catch (Exception ex) { Log.Write($"picture {key}: {ex.Message}"); }
+        lock (Gate) return Arts[key] = art;
     }
 
     public static string PathOf(string key) => Path.Combine(Dir, key + ".png");
@@ -53,6 +106,7 @@ public static class Icons
     /// </summary>
     private static string FileFor(string key)
     {
+        if (Named(key) is { } named) return named;
         string own = PathOf(key), seed = SeedOf(key);
         bool seedFirst = key != Lamp && Keys.Contains(key);
         return seedFirst ? (File.Exists(seed) ? seed : own) : (File.Exists(own) ? own : seed);
@@ -107,6 +161,7 @@ public static class Icons
     /// <summary>True when the icon is missing or stale and no save is under way. Touches the disk once per key.</summary>
     private static bool Wanted(string key)
     {
+        if (Named(key) != null) return false;
         lock (Gate)
         {
             if (Pending.Contains(key)) return false;
@@ -191,12 +246,26 @@ public static class Icons
                     bi.EndInit();
                 }
                 bi.Freeze();
-                img = bi;
+                img = Named(key) == null ? bi : Trim(bi);
             }
         }
         catch (Exception ex) { Log.Write($"icon load {key}: {ex.Message}"); img = null; }
         lock (Gate) Cache[key] = (img, stamp, now);
         return img;
+    }
+
+    /// <summary>Without the soft shadow around the item, which only makes it smaller on its tile.</summary>
+    private static System.Windows.Media.Imaging.BitmapSource Trim(System.Windows.Media.Imaging.BitmapSource b)
+    {
+        var c = new System.Windows.Media.Imaging.FormatConvertedBitmap(b, System.Windows.Media.PixelFormats.Bgra32, null, 0);
+        int w = c.PixelWidth, h = c.PixelHeight, l = w, t = h, r = -1, d = -1;
+        var px = new byte[w * h * 4]; c.CopyPixels(px, w * 4, 0);
+        for (int i = 0; i < w * h; i++)
+            if (px[i * 4 + 3] > 90) { int x = i % w, y = i / w; l = Math.Min(l, x); r = Math.Max(r, x); t = Math.Min(t, y); d = Math.Max(d, y); }
+        if (r < 0) return b;
+        var cut = new System.Windows.Media.Imaging.CroppedBitmap(b, new System.Windows.Int32Rect(l, t, r - l + 1, d - t + 1));
+        cut.Freeze();
+        return cut;
     }
 
     /// <summary>File key of a loot item's picture: "DIGITAL SOUL Comic Book" -> "item-digital-soul-comic-book".</summary>

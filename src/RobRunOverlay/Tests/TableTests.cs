@@ -26,6 +26,8 @@ internal static class TableTests
         Reading(check);
         Naming(check);
         Following(check);
+        Pictures(check);
+        Fast(check);
     }
 
     private static void Reading(Action<string, bool, string> check)
@@ -80,8 +82,138 @@ internal static class TableTests
         finally { try { Directory.Delete(dir, true); } catch { } }
     }
 
+    /// <summary>A made-up item picture: a few coloured shapes on a clear ground, other ones for every seed.</summary>
+    private static Bitmap Art(int seed, int w, int h)
+    {
+        var rnd = new Random(seed); var b = new Bitmap(w, h, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using var g = Graphics.FromImage(b); g.SmoothingMode = SmoothingMode.AntiAlias;
+        Color C() => Color.FromArgb(rnd.Next(30, 230), rnd.Next(30, 230), rnd.Next(30, 230));
+        using (var body = new SolidBrush(C())) g.FillEllipse(body, 2, 2, w - 4, h - 4);
+        for (int i = 0; i < 7; i++) using (var br = new SolidBrush(C())) g.FillRectangle(br, w * (0.15f + 0.5f * rnd.NextSingle()), h * (0.15f + 0.5f * rnd.NextSingle()), w * 0.22f, h * 0.2f);
+        return b;
+    }
+
+    /// <summary>Sets told apart by the items' pictures, without pointing: big items, ticks and counts in the way, and three screen sizes.</summary>
+    private static void Pictures(Action<string, bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "rro-art-" + Guid.NewGuid().ToString("N")[..6]);
+        var pics = new Dictionary<string, Bitmap>();
+        try
+        {
+            var s = new Store(dir); s.Sets.Clear();
+            var sizes = new[] { (124, 124), (207, 124), (90, 113), (124, 211), (60, 120), (157, 128) };
+            for (int k = 0; k < 6; k++)
+            {
+                var set = new CollectionSet { Name = "Set " + k, Tier = "Special" };
+                for (int i = 0; i < 3; i++)
+                {
+                    string name = $"Thing {k}{i}"; var (w, h) = sizes[(k + i) % sizes.Length];
+                    pics[name] = Art(k * 10 + i + 1, w, h); set.Items.Add(new SetItem { Name = name, Qty = i == 2 ? 10 : 1 });
+                }
+                s.Sets.Add(set);
+            }
+            var arts = pics.ToDictionary(p => p.Key, p => new ItemArt(p.Value));
+            foreach (double ui in new[] { 1.0, 1.333, 0.8 })
+            {
+                double cell = 76 * ui; var grid = new Rectangle(40, 30, (int)Math.Round(cell * 6), (int)Math.Round(cell * 3));
+                (TableView View, PixelGrid Shot) Lay(CollectionSet set, int handedIn, bool box = false)
+                {
+                    using var bmp = new Bitmap(grid.Width + 80, grid.Height + 60, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+                    var ticks = new List<int[]>(); var counts = new List<TableCount>(); int at = 0;
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.Clear(Color.FromArgb(52, 50, 47)); g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        for (int i = 0; i < set.Items.Count; i++)
+                        {
+                            var pic = pics[set.Items[i].Name]; int w = pic.Width > 135 ? 2 : 1, h = pic.Height > 135 ? 2 : 1;
+                            float x = (float)(grid.Left + at * cell), y = grid.Top, pw = (float)(pic.Width / 152.0 * cell), ph = (float)(pic.Height / 152.0 * cell);
+                            using (var bg = new LinearGradientBrush(new RectangleF(x, y - 1, (float)(w * cell), (float)(h * cell) + 2), Color.FromArgb(34, 34, 38), Color.FromArgb(80, 40, 90), 90f)) g.FillRectangle(bg, x + 1, y + 1, (float)(w * cell) - 2, (float)(h * cell) - 2);
+                            g.DrawImage(pic, x + (float)(w * cell - pw) / 2, y + (float)(h * cell - ph) / 2, pw, ph);
+                            var on = Enumerable.Range(0, h).SelectMany(r => Enumerable.Range(0, w).Select(q => at + r * 6 + q)).ToArray();
+                            if (i < handedIn)
+                            {
+                                using (var dark = new SolidBrush(Color.FromArgb(120, 30, 30, 30))) g.FillRectangle(dark, x, y, (float)(w * cell), (float)(h * cell));
+                                using var tick = new Pen(Color.FromArgb(196, 251, 51), (float)(7 * ui)); float mx = x + (float)(w * cell / 2), my = y + (float)(h * cell / 2), u = (float)ui;
+                                g.DrawLines(tick, new[] { new PointF(mx - 12 * u, my - 2 * u), new(mx - 2 * u, my + 8 * u), new(mx + 12 * u, my - 8 * u) });
+                                ticks.Add(on);
+                            }
+                            else counts.Add(new TableCount(on[^1], 0, set.Items[i].Need()));
+                            at += w;
+                        }
+                    }
+                    if (box) using (var g = Graphics.FromImage(bmp)) g.FillRectangle(Brushes.DimGray, (float)(grid.Left + 2.3 * cell), grid.Top, (float)(4 * cell), (float)(2.5 * cell));   // an item box over the third item
+                    var px = new byte[18 * 36 * 3]; for (int i = 0; i < px.Length; i++) px[i] = (byte)(set.Items[0].Name[6] * 31 + handedIn * 40 + i / 108 * 3);
+                    return (new TableView(2, grid, ticks, counts, false, px), new PixelGrid(bmp, Point.Empty));
+                }
+                var bad = new List<string>(); double low = 1, near = 0;
+                foreach (var set in s.Sets)
+                    foreach (int done in new[] { 0, 2 })
+                    {
+                        var r = ItemMatch.Rank(Lay(set, done).Shot, grid, s.Sets, n => arts.GetValueOrDefault(n));
+                        if (r[0].Set != set || r[0].Cells.Any(c => c.Length == 0)) bad.Add($"{set.Name}/{done}: {r[0].Set.Name} {r[0].Fit:0.00} [{string.Join(" ", r[0].Cells.Select(c => string.Join("+", c)))}]");
+                        low = Math.Min(low, r[0].Fit); near = Math.Max(near, r[1].Fit);
+                    }
+                check($"table pictures at {1080 * ui:0}p: every set told by its items", bad.Count == 0 && low > ItemMatch.Enough + 0.1 && low - near > ItemMatch.Ahead, $"lowest {low:0.00}, next {near:0.00} {string.Join("; ", bad)}");
+                if (ui != 1.0) continue;
+
+                var w1 = new CollectionWatch(s, n => arts.GetValueOrDefault(n)); var t = DateTime.Now;
+                string? Show((TableView View, PixelGrid Shot) v, int looks = 1) { string? say = null; for (int i = 0; i < looks; i++) { t = t.AddSeconds(0.07); say = w1.Glance(v.View, v.Shot, c => v.View.Counts.FirstOrDefault(n => n.Cell == c), t) ?? say; } return say; }
+                string Have(CollectionSet x) => string.Join(" ", x.Items.Select(i => $"{i.Have}/{i.Need()}"));
+                string? told = Show(Lay(s.Sets[3], 2));
+                check("table pictures: on the list at the first look, handed in ones ticked", told?.StartsWith("Special collection: Thing 30") == true && s.Sets[3].Active && Have(s.Sets[3]) == "1/1 1/1 0/10", $"{told} {Have(s.Sets[3])}");
+                Show(Lay(s.Sets[4], 0));
+                check("table pictures: the next set takes its place", !s.Sets[3].Active && s.Sets[4].Active && Have(s.Sets[4]) == "0/1 0/1 0/10", Have(s.Sets[4]));
+                check("table pictures: a set that is not there is not guessed", ItemMatch.Find(Lay(s.Sets[5], 0).Shot, grid, s.Sets.Where(x => x != s.Sets[5]), n => arts.GetValueOrDefault(n)) == null, "");
+                check("table pictures: none, then pointing it is", ItemMatch.Find(Lay(s.Sets[5], 0).Shot, grid, s.Sets, _ => null) == null, "");
+                foreach (var i in s.Sets[4].Items) i.Count(i.Need());
+                var fresh = Lay(s.Sets[4], 0);
+                Show(fresh, 2); bool kept = s.Sets[4].Complete(); Show(fresh, 3);
+                check("table pictures: packed and the same set again starts at zero, once all is still", kept && s.Sets[4].Have() == 0, Have(s.Sets[4]));
+                var part = Lay(s.Sets[2], 1, box: true); var f = ItemMatch.Find(part.Shot, grid, s.Sets, n => arts.GetValueOrDefault(n));
+                check("table pictures: known with an item box over the rest", f?.Set == s.Sets[2], $"{f?.Set.Name} {f?.Fit:0.00}");
+                Show(part);
+                check("table pictures: what still shows is ticked off", s.Sets[2].Active && s.Sets[2].Items[0].Done() && !s.Sets[2].Items[1].Done(), Have(s.Sets[2]));
+                w1.Gone(t.AddSeconds(0.1)); bool still = w1.Open(t.AddSeconds(0.1)); w1.Gone(t.AddSeconds(0.4));
+                check("table pictures: closed is seen right away", still && !w1.Open(t.AddSeconds(0.4)), "");
+            }
+        }
+        finally { foreach (var b in pics.Values) b.Dispose(); try { Directory.Delete(dir, true); } catch { } }
+    }
+
+    /// <summary>The whole fast way on a drawn screen: the table opens, the set is known at the first look, items go in, it closes.</summary>
+    private static void Fast(Action<string, bool, string> check)
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "rro-fast-" + Guid.NewGuid().ToString("N")[..6]), prev = Icons.Dir;
+        var pics = Enumerable.Range(0, 6).Select(i => Art(40 + i, i == 1 ? 207 : 124, 120)).ToArray();
+        Bitmap? screen = null;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "pictures"));
+            for (int i = 0; i < 6; i++) pics[i].Save(Path.Combine(dir, "pictures", $"Gadget {i}.png"));
+            var s = new Store(dir); s.Sets.Clear();
+            for (int k = 0; k < 2; k++) s.Sets.Add(new CollectionSet { Name = "Set " + k, Tier = "Special", Items = Enumerable.Range(k * 3, 3).Select(i => new SetItem { Name = $"Gadget {i}", Qty = i % 3 == 2 ? 10 : 1 }).ToList() });
+            foreach (double ui in new[] { 1.0, 1.333 })
+            {
+                foreach (var x in s.Sets) { x.Active = false; foreach (var i in x.Items) i.Count(0); }
+                var e = new Engine(s, new Ocr()) { GrabScreen = r => screen!.Clone(r, screen.PixelFormat) };
+                var now = DateTime.Now; string? told = null; e.Toast += t => told = t;
+                void Show(params Put[] items) { screen?.Dispose(); screen = Draw(ui, items.Length == 0 ? -1 : 2, false, items, pics); }
+                void Look(int times) { for (int i = 0; i < times; i++) { if (i > 0) System.Threading.Thread.Sleep(40); e.PeekTable(new Rectangle(Point.Empty, screen!.Size), ui, now = now.AddMilliseconds(100)); } }
+                string Have() => string.Join(" ", s.Sets.Where(x => x.Active).SelectMany(x => x.Items).Select(i => $"{i.Name[^1]}:{i.Have}"));
+                Show(); Look(2); bool quiet = told == null;
+                Show(new Put(0, 1, 0, "0/1"), new Put(1, 2, 1, "0/1"), new Put(3, 1, 2, "0/10")); Look(1);
+                check($"fast table at {1080 * ui:0}p: known at the first look", quiet && told?.StartsWith("Special collection: Gadget 0") == true && Have() == "0:0 1:0 2:0", $"{told} {Have()}");
+                Show(new Put(0, 1, 0, null), new Put(1, 2, 1, "0/1"), new Put(3, 1, 2, "4/10")); Look(12);
+                check($"fast table at {1080 * ui:0}p: a tick and a count taken over", Have() == "0:1 1:0 2:4", Have());
+                Show(new Put(0, 1, 3, "0/1"), new Put(1, 1, 4, "0/1"), new Put(2, 1, 5, "0/10")); Look(1);
+                check($"fast table at {1080 * ui:0}p: refreshed to another set", Have() == "3:0 4:0 5:0", Have());
+            }
+        }
+        finally { screen?.Dispose(); foreach (var b in pics) b.Dispose(); Icons.Init(prev); try { Directory.Delete(dir, true); } catch { } }
+    }
+
     /// <summary>The table's parts at the places they have in the game. The item pictures are made-up shapes.</summary>
-    private static Bitmap Draw(double ui, int tab, bool pack, Put[] items)
+    private static Bitmap Draw(double ui, int tab, bool pack, Put[] items, Bitmap[]? pictures = null)
     {
         var bmp = new Bitmap((int)(1920 * ui), (int)(1080 * ui), System.Drawing.Imaging.PixelFormat.Format32bppArgb);
         using var g = Graphics.FromImage(bmp);
@@ -102,7 +234,12 @@ internal static class TableTests
             using (var bg = new LinearGradientBrush(new RectangleF(x, y - 1, w, 76), Color.FromArgb(34, 38, 32), tab == 2 ? Color.FromArgb(80, 40, 90) : Color.FromArgb(30, 84, 40), 90f)) g.FillRectangle(bg, x, y, w, 74);
             var art = new[] { Color.Silver, Color.SlateGray, Color.IndianRed, Color.SaddleBrown, Color.SteelBlue, Color.Goldenrod }[it.Art];
             if (it.Count == null) art = Color.FromArgb(art.R / 2, art.G / 2, art.B / 2);
-            using (var b = new SolidBrush(art)) if (it.Art % 2 == 0) g.FillEllipse(b, x + w / 2 - 24, y + 10, 48, 50); else g.FillRectangle(b, x + w / 2 - 27, y + 18, 54, 34);
+            if (pictures != null)
+            {
+                var pic = pictures[it.Art]; float pw = pic.Width / 2f, ph = pic.Height / 2f;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(pic, x + (w - pw) / 2, y + 37 - ph / 2, pw, ph);
+            }
+            else using (var b = new SolidBrush(art)) if (it.Art % 2 == 0) g.FillEllipse(b, x + w / 2 - 24, y + 10, 48, 50); else g.FillRectangle(b, x + w / 2 - 27, y + 18, 54, 34);
             if (it.Count == null)
             {
                 float mx = x + w / 2, my = y + 37;

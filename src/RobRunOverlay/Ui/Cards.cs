@@ -457,7 +457,7 @@ public static class Cards
         name.TextTrimming = TextTrimming.CharacterEllipsis; name.Margin = new Thickness(0, 0, 4, 0);
         Put(0, name);
         var tiles = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var r in t.Slots) tiles.Children.Add(PlantTile(r));
+        for (int i = 0; i < t.Slots.Count; i++) tiles.Children.Add(PlantTile(t.Slots[i], FarmTimer.SlotReadyAt(f, t, i) is DateTime grown && grown <= now));
         Put(1, tiles);
 
         string eta = ra is DateTime at ? (ready ? "READY" : Fmt.Span(at - now)) : "not timed";
@@ -474,13 +474,13 @@ public static class Cards
     }
 
     /// <summary>One slot: the plant's picture on its rarity colour as in the game's grid, a plain coloured square without one, a dark hole when empty.</summary>
-    private static Border PlantTile(Rarity r)
+    private static Border PlantTile(Rarity r, bool ripe)
     {
         const double Size = 22;
         var b = new Border { Width = Size, Height = Size, Margin = new Thickness(0, 0, 2, 0) };
         if (r == Rarity.Unknown) { b.BorderThickness = new Thickness(1); b.BorderBrush = Theme.Line; return b; }
         var c = Theme.RarityColor(r);
-        if (Icons.Get("plant-" + r) is not { } img) { b.Background = Theme.Frozen(c); return b; }
+        if (((ripe ? Icons.Get(Icons.Ripe) : null) ?? Icons.Get("plant-" + r)) is not { } img) { b.Background = Theme.Frozen(c); return b; }
         Color Shade(double k) => Color.FromRgb((byte)(c.R * k), (byte)(c.G * k), (byte)(c.B * k));
         b.Background = new LinearGradientBrush(Shade(0.35), Shade(0.75), 90);
         var pic = new Image { Source = img, Stretch = Stretch.Uniform };

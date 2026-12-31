@@ -12,7 +12,7 @@
     <AssemblyName>RobRunOverlay</AssemblyName>
     <RootNamespace>RobRunOverlay</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>0.3.1</Version>
+    <Version>0.3.2</Version>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>ROB RUN Overlay</Product>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
@@ -34,6 +34,7 @@
     <None Update="seed\*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="seed\*.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="seed\icons\*.png" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="seed\pictures\*.png" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

@@ -39,7 +39,7 @@ public sealed class Store
         foreach (var i in items.Where(i => i.Name.Count(char.IsLetter) >= 3)) Items[i.Name] = i;
         Locks = MergeSeed(Load<List<LockInfo>>("locks.json") ?? new(), LoadSeedLocks());
         Sets = MergeSets(Load<List<CollectionSet>>("collections.json") ?? new(), LoadSeedSets());
-        Farm = Load<FarmState>("farm.json") ?? new FarmState { Version = 3 };
+        Farm = Load<FarmState>("farm.json") ?? new FarmState { Version = 4 };
         if (Farm.Version < 2)
         {
             // v1 could split one table into several when OCR missed TAKE buttons: start the tables over, keep the measured speed.
@@ -47,6 +47,7 @@ public sealed class Store
         }
         // v3: per-slot planted times instead of growth rates.
         if (Farm.Version < 3) FarmTimer.Migrate(Farm);
+        FarmTimer.Tidy(Farm);
         foreach (var t in Farm.Tables) FarmTimer.Normalize(t);
         Session = LoadSession("session-current.json") ?? new Session();
     }
@@ -175,7 +176,7 @@ public sealed class Store
             if (cur.LastCash != null) { old.LastCash = cur.LastCash; old.LastCashAt = cur.LastCashAt; }
             if (cur.LastDesk != null) old.LastDesk = cur.LastDesk;
             if (cur.LastBagValue > 0) old.LastBagValue = cur.LastBagValue;
-            old.PendingTransfer = cur.PendingTransfer;
+            old.DeskMoves |= cur.DeskMoves;
             try { File.Delete(Path.Combine(Dir, "sessions", Settings.LastSessionFile!)); } catch { }
             Settings.LastSessionFile = null;
             Session = old;

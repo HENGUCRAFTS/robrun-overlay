@@ -46,7 +46,7 @@ public sealed class Engine
     private readonly HoverSchedule _hoverPlan = new();
     private string _hoverKey = "";      // what the card shows, so a second look that agrees changes nothing
     private string? _hoverLearned;      // an item first seen by this hover: dropped again if the next look reads another name
-    private DateTime _lastFull = DateTime.MinValue, _lastFarm = DateTime.MinValue, _lastSave = DateTime.Now;
+    private DateTime _lastFarm = DateTime.MinValue, _lastSave = DateTime.Now;
     private ScreenFacts? _facts;
     private bool _dirty;
     private string _lastTitle = ""; private DateTime _lastTitleAt;
@@ -60,15 +60,19 @@ public sealed class Engine
     private bool _hoverShown;
     private readonly CashTracker _cash = new();
     private readonly CollectionWatch _table;
+    private readonly ReadPlan _plan = new(); private bool _rbWas, _menuWas;
+    private DateTime _deskAt = DateTime.MinValue, _tookAt = DateTime.MinValue; private Rectangle _takeButton;
     private DateTime _tipAt = DateTime.MinValue;         // an item box was last open
     private bool _aside; private DateTime _menuFlip = DateTime.MinValue;
     private Session? _cashSession;
     private DateTime _atmAt = DateTime.MinValue, _fenceAt = DateTime.MinValue;
     private bool _cashOnScreen;
+    private string _farmLight = "";
     private int _farmHits;
-    private readonly HarvestWatch _harvest = new(); private readonly HashSet<FarmTable> _harvestRound = new();
-    private DateTime _harvestLook = DateTime.MinValue, _harvestAt = DateTime.MinValue; private int _harvestNo; private bool _harvestTell;
+    private readonly HarvestWatch _harvest = new(); private readonly HarvestRound _harvestRound = new();
+    private DateTime _harvestLook = DateTime.MinValue; private bool _harvestTell;
     private List<SlotRead> _growRead = new();
+    private FarmTable? _heldTable; private DateTime _heldAt = DateTime.MinValue;   // the grow table whose screen is open
     private FarmTable? _lastTable; private DateTime _growAt = DateTime.MinValue; private string _growKey = "";
     private List<BoostTile> _boosts = new(); private DateTime _boostAt = DateTime.MinValue;
     private string _growPending = "", _boostPending = "", _boostDone = "";
@@ -78,6 +82,10 @@ public sealed class Engine
     internal void SetFactsForTest(ScreenFacts f) => _facts = f;
 
     /// <summary>One round of every scan on a given screen area, for the memory test.</summary>
+    internal Task ReadAllForTest(Rectangle game) => ScanFull(game, game.Height / 1080.0);
+    internal bool FarmOpenForTest => DateTime.Now < _farmUntil;
+    internal void TakeClickedForTest() => _tookAt = DateTime.Now;
+
     internal async Task DebugCycle(Rectangle game, Point cursor)
     {
         double ui = game.Height / 1080.0;
@@ -90,6 +98,7 @@ public sealed class Engine
     public Task Run(CancellationToken ct) => Task.Run(async () =>
     {
         Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+        _ = Task.Run(() => { foreach (var i in _s.Sets.SelectMany(x => x.Items).ToList()) Icons.Art(i.Name); });   // ready before the table is opened
         while (!ct.IsCancellationRequested)
         {
             try { await Tick(); }
@@ -148,14 +157,21 @@ public sealed class Engine
         bool menu = _menu = shown || !nearCenter;
 
         bool e = Native.KeyDown(0x45), lb = Native.KeyDown(0x01);
+        bool rb = Native.KeyDown(0x02);
         bool ePressed = e && !_eWas, clicked = lb && !_lbWas;
-        _eWas = e; _lbWas = lb;
+        // A drag ends when the button is let go, and the menus act on that too.
+        bool acted = ePressed || lb != _lbWas || rb != _rbWas;
+        _eWas = e; _lbWas = lb; _rbWas = rb;
         var now = DateTime.Now;
+        if (menu && !_menuWas) _plan.Poke(now, busy: true);
+        else if (menu && acted) _plan.Poke(now, _cashOnScreen || _facts?.FencePanel == true || now - _deskAt < TimeSpan.FromSeconds(3) || now - _farmScreenAt < TimeSpan.FromSeconds(3));
+        _menuWas = menu;
 
         // The corner the list is in belongs to the game while a screen is open, except at the Collection Table itself.
+        if (menu) PeekTable(game, ui, now);
         bool aside = menu && !_table.Open(now);
         if (aside == _aside) _menuFlip = now;
-        else if (now - _menuFlip > TimeSpan.FromMilliseconds(aside ? 120 : 250)) { _aside = aside; ListAside?.Invoke(aside); }
+        else if (now - _menuFlip > TimeSpan.FromMilliseconds(aside ? 120 : menu ? 0 : 250)) { _aside = aside; ListAside?.Invoke(aside); }
 
         if (menu)
         {
@@ -170,9 +186,8 @@ public sealed class Engine
                 OnPress(ePressed, clicked, new Point(pos.X, pos.Y));
                 _hoverPlan.Restart(now);   // the item under a still mouse can change: a stash opened, an item moved
             }
-            // A grow table or Modify screen open (seen in the last 20 s): read every 400 ms so tables and boosts land fast.
-            int every = _pendingSale != null || _pendingBuy != null ? 350 : now - _farmScreenAt < TimeSpan.FromSeconds(20) || _table.Open(now) ? 400 : 1300;
-            if (now - _lastFull > TimeSpan.FromMilliseconds(every))
+            int idle = _pendingSale != null || _pendingBuy != null ? 350 : _table.Open(now) && !_table.Known(now) ? 400 : ReadPlan.Idle;
+            if (_full == null && _plan.Due(now, idle))
             {
                 StartFull(game, ui, now);
             }
@@ -181,14 +196,15 @@ public sealed class Engine
         {
             HideHover();
             if (_pendingSale != null || _pendingBuy != null) StartFull(game, ui, now);
-            if (now - _lastFarm > TimeSpan.FromMilliseconds(900))
+            // Walking up to the farm: look often. Once there, now and then is enough.
+            if (now - _lastFarm > TimeSpan.FromMilliseconds(_farmHits < FarmLooks ? 220 : 900))
             {
                 _lastFarm = now;
                 await ScanFarm(game);
             }
         }
         // In your own grow room: watch for the HARVEST bar, so the timer starts without a key press.
-        if ((now < _farmUntil || _farmHits > 0 || _harvest.Active) && now - _harvestLook > TimeSpan.FromMilliseconds(350))
+        if ((now < _farmUntil || _farmHits > 0 || _harvest.Active) && now - _harvestLook > TimeSpan.FromMilliseconds(_harvest.Active ? 130 : 300))
         {
             _harvestLook = now;
             await WatchHarvest(game);
@@ -425,17 +441,18 @@ public sealed class Engine
 
     private void OnPress(bool e, bool click, Point p)
     {
+        if (click && _takeButton.Contains(p) && DateTime.Now - _deskAt < TimeSpan.FromSeconds(4)) _tookAt = DateTime.Now;
         if (_facts == null) return;
         if (_facts.FencePanel && _lastDeal > 0 && (e || (click && _facts.DealButton is { } b && Inflate(b, 12).Contains(p))))
         {
             _pendingSale = (_lastDeal, DateTime.Now);
-            _lastFull = DateTime.MinValue;
+            _plan.Again(DateTime.Now);
         }
         // With the cash balance on screen, its change is the exact cost: no need to guess from button clicks.
         if (click && !_cashOnScreen && _buyButtons.FirstOrDefault(bb => Inflate(bb.Box, 8).Contains(p)) is { Amount: > 0 } buy)
         {
             _pendingBuy = (buy.Amount, buy.What, DateTime.Now);
-            _lastFull = DateTime.MinValue;
+            _plan.Again(DateTime.Now);
         }
     }
 
@@ -444,7 +461,7 @@ public sealed class Engine
     private List<(Rectangle Box, long Amount, string What)> _buyButtons = new();
 
     /// <summary>Everything read from one picture of the whole game window.</summary>
-    private sealed record FullRead(Bitmap Shot, Rectangle Game, double Ui, List<OcrLine> Lines, ScreenFacts Facts, List<OcrLine>? Cash, long? Desk, TableView? Table) : IDisposable
+    private sealed record FullRead(Bitmap Shot, Rectangle Game, double Ui, List<OcrLine> Lines, ScreenFacts Facts, (long? Value, bool Sure) Cash, (long Value, bool Sure, Rectangle Take)? Desk, TableView? Table) : IDisposable
     {
         public void Dispose() => Shot.Dispose();
     }
@@ -453,7 +470,7 @@ public sealed class Engine
     private void StartFull(Rectangle game, double ui, DateTime now)
     {
         if (_full != null) return;
-        _lastFull = now;
+        _plan.Started(now);
         _full = (Task.Run(() => ReadFull(_ocrBack, game, ui)), now);
     }
 
@@ -465,9 +482,53 @@ public sealed class Engine
         if (f.Read.IsFaulted) { Log.Write("full read: " + f.Read.Exception?.GetBaseException()); return; }
         using var r = f.Read.Result;
         // A picture from before a click on a button cannot tell what the click did.
-        if (_pendingSale is { } s && s.At > f.Started || _pendingBuy is { } b && b.At > f.Started) { _lastFull = DateTime.MinValue; return; }
-        if (r.Table is { } t) SeeTable(t, f.Started);
-        ApplyFull(r);
+        if (_pendingSale is { } s && s.At > f.Started || _pendingBuy is { } b && b.At > f.Started) { _plan.Again(DateTime.Now); return; }
+        if (r.Table is { } t)
+        {
+            _tableAt = (t.Grid, r.Game);
+            if (!_table.Known(DateTime.Now)) SeeTable(t, f.Started);
+        }
+        ApplyFull(r, f.Started);
+    }
+
+    private (Rectangle Grid, Rectangle Game)? _tableAt;    // where the table was read last
+    private DateTime _peekAt = DateTime.MinValue;
+    private PixelGrid? _peeked, _spare;                    // the table as it was at the last look
+    private readonly Dictionary<string, TableCount?> _counts = new();
+    private Task<(string Print, TableCount? Count)>? _counting;
+
+    /// <summary>
+    /// The fast way to see the Collection Table: a small strip where its tabs are, and only when one of those is lime the
+    /// table itself. The pictures tell the set, so no text has to be found first.
+    /// </summary>
+    internal void PeekTable(Rectangle game, double ui, DateTime now)
+    {
+        if (now - _peekAt < TimeSpan.FromMilliseconds(_table.Open(now) ? 60 : 90)) return;
+        _peekAt = now;
+        var grid = _tableAt is { } at && at.Game == game ? at.Grid : CollectionTable.UsualGrid(game);
+        var strip = Rectangle.Intersect(CollectionTable.TabStrip(grid, ui), game); var area = Rectangle.Intersect(CollectionTable.Area(grid, ui), game);
+        if (strip.Width < grid.Width || area.Bottom < grid.Bottom) return;
+        using (var b = GrabScreen(strip)) if (!CollectionTable.TabLit(new PixelGrid(b, strip.Location), grid, ui)) { _peeked = null; _table.Gone(now); return; }
+        PixelGrid px;
+        using (var b = GrabScreen(area)) px = new PixelGrid(b, area.Location, _spare); _spare = null;
+        if (CollectionTable.Glance(px, grid, ui) is not { } v) { _table.Gone(now); return; }
+
+        if (_counting is { IsCompleted: true } done)
+        {
+            _counting = null;
+            if (done.IsCompletedSuccessfully) { if (_counts.Count > 100) _counts.Clear(); _counts[done.Result.Print] = done.Result.Count; }
+        }
+        TellTable(_table.Glance(v, px, cell =>
+        {
+            string print = CollectionTable.CountPrint(px, grid, cell);
+            if (_counts.TryGetValue(print, out var c)) return c;
+            // Read beside the main loop. Still the same a look later, so it is not half faded in.
+            if (_counting == null && _peeked is { } was && was.W == px.W && CollectionTable.CountPrint(was, grid, cell) == print)
+                _counting = Task.Run(async () => (print, await CollectionTable.ReadCount(_ocrBack, px, grid, cell, ui)));
+            return null;
+        }, now));
+        if (_counting == null) _spare = _peeked;   // else it may still be read from
+        _peeked = px;
     }
 
     private void SeeTable(TableView t, DateTime taken)
@@ -489,8 +550,9 @@ public sealed class Engine
 
     private async Task ScanFull(Rectangle game, double ui)
     {
+        var started = DateTime.Now;
         using var r = await ReadFull(_ocrBack, game, ui);
-        ApplyFull(r);
+        ApplyFull(r, started);
     }
 
     private async Task<FullRead> ReadFull(Ocr ocr, Rectangle game, double ui)
@@ -501,13 +563,13 @@ public sealed class Engine
             var lines = await ocr.ReadAsync(shot, game.Location, ui < 0.9 ? 1.3 : 1.0);
             var f = ScreenReader.ReadScreen(lines);
             f = f with { Headers = await RefineHeaders(ocr, shot, game.Location, f.Headers, _headerCache) };
-            return new FullRead(shot, game, ui, lines, f, await ReadCash(ocr, shot, game), await ReadDesk(ocr, shot, game, lines),
+            return new FullRead(shot, game, ui, lines, f, await ReadCash(ocr, shot, game), await ReadDesk(ocr, shot, game, lines, ui),
                                 await CollectionTable.Read(ocr, shot, game.Location, lines, ui));
         }
         catch { shot.Dispose(); throw; }
     }
 
-    private void ApplyFull(FullRead r)
+    private void ApplyFull(FullRead r, DateTime taken)
     {
         var (shot, game, ui, lines, f, _, _, _) = r;
         _facts = f;
@@ -534,9 +596,15 @@ public sealed class Engine
         if (f.FencePanel) { if (current > 0) _lastDeal = current; }
         else _lastDeal = 0;
 
-        ApplyCash(r.Cash, game);
-        if (r.Desk is { } desk) { SyncCashSession(); _dirty = true; Apply(_cash.ObserveDesk(_s.Session, desk)); }
-        ReadFarmScreens(shot, game, lines, f, ui);
+        ApplyCash(r.Cash);
+        if (r.Desk is { } desk)
+        {
+            _deskAt = DateTime.Now; _takeButton = desk.Take;
+            SyncCashSession(); _dirty = true;
+            if (!desk.Sure && desk.Value != _s.Session.LastDesk) _plan.Again(DateTime.Now);
+            Apply(_cash.ObserveDesk(_s.Session, desk.Value, DateTime.Now, DateTime.Now - _tookAt < TimeSpan.FromSeconds(4), desk.Sure));
+        }
+        ReadFarmScreens(shot, game, lines, f, ui, taken);
 
         if (_pendingBuy is { } pb)
         {
@@ -550,29 +618,33 @@ public sealed class Engine
         }
     }
 
-    /// <summary>The top-right strip with the balance (already in the full grab), read larger.</summary>
-    private static async Task<List<OcrLine>?> ReadCash(Ocr ocr, Bitmap shot, Rectangle game)
+    /// <summary>
+    /// The balance in the top-right strip (already in the full grab), read larger. A figure that differs from the last one is
+    /// read again from a new picture at another size: the same both times means it is right and stands still.
+    /// </summary>
+    private async Task<(long? Value, bool Sure)> ReadCash(Ocr ocr, Bitmap shot, Rectangle game)
     {
-        var strip = ScreenReader.CashStrip(game);
-        var local = new Rectangle(strip.X - game.X, strip.Y - game.Y, strip.Width, strip.Height);
-        local.Intersect(new Rectangle(0, 0, shot.Width, shot.Height));
-        if (local.IsEmpty) return null;
-        using var crop = shot.Clone(local, shot.PixelFormat);
-        return await ocr.ReadAsync(crop, strip.Location, 2.0);
+        var strip = Rectangle.Intersect(ScreenReader.CashStrip(game), game);
+        if (strip.IsEmpty) return (null, false);
+        long? cash;
+        using (var crop = shot.Clone(new Rectangle(strip.X - game.X, strip.Y - game.Y, strip.Width, strip.Height), shot.PixelFormat))
+            cash = ScreenReader.FindCash(await ocr.ReadAsync(crop, strip.Location, 2.0), game);
+        if (cash == null || cash == _s.Session.LastCash) return (cash, false);
+        using var later = GrabScreen(strip);
+        return (cash, ScreenReader.FindCash(await ocr.ReadAsync(later, strip.Location, 2.6), game) == cash);
     }
 
     /// <summary>Logs what changed in the balance.</summary>
-    private void ApplyCash(List<OcrLine>? lines, Rectangle game)
+    private void ApplyCash((long? Value, bool Sure) cash)
     {
-        if (lines == null) return;
-        long? cash = ScreenReader.FindCash(lines, game);
-        _cashOnScreen = cash != null;
-        if (cash is not long v || _pendingSale != null) return;     // a fence sale is being logged: wait for it
+        _cashOnScreen = cash.Value != null;
+        if (cash.Value is not long v || _pendingSale != null) return;     // a fence sale is being logged: wait for it
+        if (!cash.Sure && v != _s.Session.LastCash) _plan.Again(DateTime.Now);
 
         SyncCashSession();
         var now = DateTime.Now;
         _dirty = true;
-        Apply(_cash.Observe(_s.Session, v, now, now - _atmAt < TimeSpan.FromSeconds(20), now - _fenceAt < TimeSpan.FromSeconds(20), ShopName()));
+        Apply(_cash.Observe(_s.Session, v, now, now - _atmAt < TimeSpan.FromSeconds(20), now - _fenceAt < TimeSpan.FromSeconds(20), ShopName(), cash.Sure));
     }
 
     private void SyncCashSession()
@@ -589,68 +661,92 @@ public sealed class Engine
         SessionChanged?.Invoke();
     }
 
-    /// <summary>The laundering desk's Storage figure: more is laundered income, less is cash taken to your wallet.</summary>
-    private static async Task<long?> ReadDesk(Ocr ocr, Bitmap shot, Rectangle game, List<OcrLine> lines)
+    /// <summary>The laundry table's Storage figure, and where its TAKE button is. A new figure is read twice, like the cash.</summary>
+    private async Task<(long Value, bool Sure, Rectangle Take)?> ReadDesk(Ocr ocr, Bitmap shot, Rectangle game, List<OcrLine> lines, double ui)
     {
         var line = ScreenReader.DeskAmountLine(lines);
         if (line == null) return null;
-        var local = new Rectangle(line.Box.X - game.X, line.Box.Y - game.Y, line.Box.Width, line.Box.Height);
-        var wide = local; wide.Inflate(line.Box.Height * 2, line.Box.Height / 2);
-        if (Mask.Hits(new Rectangle(wide.X + game.X, wide.Y + game.Y, wide.Width, wide.Height))) return null;
-        return await ocr.ReadAmountAsync(shot, local) ?? ScreenReader.ParseDisplayAmount(line.Text);
+        var wide = line.Box; wide.Inflate(line.Box.Height * 2, line.Box.Height / 2); wide.Intersect(game);
+        if (wide.IsEmpty || Mask.Hits(wide)) return null;
+        async Task<long?> Amount(Bitmap b, Point origin)
+        {
+            var box = new Rectangle(line.Box.X - origin.X, line.Box.Y - origin.Y, line.Box.Width, line.Box.Height);
+            return await ocr.ReadLimeAmountAsync(b, box) ?? await ocr.ReadAmountAsync(b, box);
+        }
+        if ((await Amount(shot, game.Location) ?? ScreenReader.ParseDisplayAmount(line.Text)) is not long value) return null;
+        var take = ScreenReader.DeskTakeButton(lines, ui);
+        if (value == _s.Session.LastDesk) return (value, false, take);
+        using var later = GrabScreen(wide);
+        return (value, await Amount(later, wide.Location) == value, take);
     }
 
     /// <summary>Grow table and Modify screens: plants, their growth bars, and the table's speed boosts.</summary>
-    private void ReadFarmScreens(System.Drawing.Bitmap shot, Rectangle game, List<OcrLine> lines, ScreenFacts f, double ui)
+    internal void ReadFarmScreens(System.Drawing.Bitmap shot, Rectangle game, List<OcrLine> lines, ScreenFacts f, double ui, DateTime taken)
     {
-        if (!FarmLogic.IsGrowScreen(lines, f.Headers)) { _growPending = ""; _growKey = ""; return; }
+        if (!FarmLogic.IsGrowScreen(lines, f.Headers)) { _growPending = ""; _growKey = ""; _heldTable = null; return; }
         var now = DateTime.Now;
-        _farmUntil = now.AddSeconds(20);
-        _farmScreenAt = now;
         if (FarmLogic.BoostCaption(lines) is { } cap)
         {
+            _heldTable = null; _growKey = _growPending = "";
             var tiles = FarmLogic.ReadBoosts(cap, shot, game.Location, ui);
+            if (tiles.Count < 3 || !FarmLogic.UnderTitle(cap, lines, f.Headers, ui)) return;
+            _farmScreenAt = now; KeepFarm(now, "Modify screen open");
             _boosts = tiles; _boostAt = now;
             Icons.OnModifyScreen(shot, game.Location, tiles, ui);
             string bkey = string.Join(",", tiles.Select(x => x.Installed ? x.Rarity.ToString() : "-"));
-            if (tiles.Count < 3 || bkey != _boostPending) { _boostPending = bkey; return; }   // same read twice: not mid-animation
+            if (tiles.Count < 3 || bkey != _boostPending) { _boostPending = bkey; _plan.Again(now); return; }   // same read twice: not mid-animation
             if (_boostDone == bkey) return;                                                    // this Modify screen is already handled
             _boostDone = bkey; _boostTable = null;
             // The Modify screen does not say which table it is: it belongs to the table opened just before it,
             // or, failing that, the one opened just after.
-            if (_lastTable is { } lt && now - _growAt < TimeSpan.FromSeconds(45) && !_lastTableHasBoosts) AssignBoosts(lt, tiles);
+            if (_lastTable is { } lt && _s.Farm.Tables.Contains(lt) && now - _growAt < SameTable && !_lastTableHasBoosts) AssignBoosts(lt, tiles);
             else _unassignedBoosts = (tiles, now);
             return;
         }
         _boostDone = ""; _boostPending = ""; _boostTable = null;
         var bag = f.Headers.Where(h => h.Header.Trim().ToUpperInvariant() == "BAG").Select(h => h.Box.Left).DefaultIfEmpty(int.MaxValue).Min();
         var takes = FarmLogic.TakeButtons(lines, f.Headers).Where(b => b.Right < bag).ToList();
-        var bounds = FarmLogic.GrowBounds(f.Headers, game.Right, game.Bottom);
+        // Which hole a plant is in follows from the panel's place, so without its heading there is nothing to go by.
+        var heads = f.Headers.Concat(lines.Select(l => (Header: l.Text, l.Box)));
+        var bounds = FarmLogic.GrowBounds(heads, game.Right, game.Bottom);
+        if (bounds.IsEmpty) return;
+        bounds.Width = Math.Min(bounds.Width, (int)(500 * ui));
+        // The mouse on a plant opens its item box, which hides others: then what is not seen may still be there.
+        var area = FarmLogic.PlantArea(bounds, ui);
+        bool whole = !area.Contains(_lastPos.X, _lastPos.Y) && _open == null && _tipAt < taken.AddMilliseconds(-150) && !Mask.Hits(area);
+        var held = now - _heldAt < TimeSpan.FromSeconds(3) ? _heldTable : null;
+        if (_heldTable != null) _heldAt = now;
         var plants = FarmLogic.ReadPlants(takes, shot, game.Location, ui, bounds);
-        if (plants.Count == 0) return;
+        if (plants.Count == 0) return;                                                        // the words alone can be a shop listing
+        _farmScreenAt = now; KeepFarm(now, "grow table open");
         var reads = FarmLogic.SlotReads(plants, bounds, ui);
-        string key = string.Join(",", reads.Select(r => $"{r.Slot}:{r.Rarity}"));
-        if (key != _growPending) { _growPending = key; return; }                            // same plants twice: screen settled
+        string key = string.Join(",", reads.Select(r => $"{r.Slot}:{r.Rarity}")) + (whole ? "" : " covered");
+        if (key != _growPending) { _growPending = key; _plan.Again(now); return; }                            // same plants twice: screen settled
         // Same screen still open: nothing new, unless a bar dropped (harvested while looking).
         bool dropped = reads.Any(r => _growRead.Any(o => o.Slot == r.Slot && r.Progress < o.Progress - 0.1));
         if (key == _growKey && now - _growAt < TimeSpan.FromSeconds(6) && !dropped) { _growAt = now; return; }
         _growKey = key; _growAt = now; _growRead = reads;
 
         ReadResult res;
-        lock (_farmGate) res = FarmTimer.ApplyRead(_s.Farm, reads, now);
-        string bars = string.Join(" ", reads.Select(r => $"{r.Slot}:{r.Rarity}:{r.Progress:0.00}"));
+        string? fixedUp;
+        lock (_farmGate) { res = FarmTimer.ApplyRead(_s.Farm, reads, now, whole, held); fixedUp = FarmTimer.CheckRound(_s.Farm, _harvestRound, res, reads, now); }
+        string bars = string.Join(" ", reads.Select(r => $"{r.Slot}:{r.Rarity}:{r.Progress:0.00}")) + (whole ? "" : " covered");
         if (res.Table is not { } t)
         {
+            if (!whole) return;                                                                // the next look may show all of it
             _lastTable = null;
             Log.Write($"farm: no table matches [{bars}]");
             Toast?.Invoke("Could not tell which table this is. Set your tables in Ctrl+Shift+O → Weed farm.");
             return;
         }
-        _lastTable = t; _lastTableHasBoosts = false; _dirty = true;
-        if (_unassignedBoosts is { } ub && now - ub.At < TimeSpan.FromSeconds(45)) { AssignBoosts(t, ub.Tiles); _unassignedBoosts = null; }
+        if (_lastTable != t || held == null) _lastTableHasBoosts = false;
+        _lastTable = _heldTable = t; _heldAt = now; _dirty = true;
+        if (_unassignedBoosts is { } ub && now - ub.At < SameTable) { AssignBoosts(t, ub.Tiles); _unassignedBoosts = null; }
         var ready = FarmTimer.ReadyAt(_s.Farm, t);
         string eta = ready is DateTime r ? (r <= now ? "READY" : "ready in " + FarmTimer.Short(r - now)) : "not timed";
         Log.Write($"farm: {t.Name} {res.What} [{bars}] grow={_s.Farm.GrowMinutes:0.0}min{(res.LearnedMinutes is double lm ? $" measured={lm:0.0}" : "")}");
+        if (fixedUp != null) Log.Write("farm: " + fixedUp);
+        if (held != null && res.What == "matched") { SessionChanged?.Invoke(); return; }       // still the same screen: said already
         string learned = res.LearnedMinutes != null ? $" · grow time {_s.Farm.GrowMinutes:0} min" : "";
         Toast?.Invoke(res.What switch
         {
@@ -662,16 +758,12 @@ public sealed class Engine
     }
 
     private bool _lastTableHasBoosts;
+    /// <summary>Opening a table and its Modify screen this close together: the same table. The next one is a short walk away.</summary>
+    private static readonly TimeSpan SameTable = TimeSpan.FromSeconds(12);
 
     private void AssignBoosts(FarmTable t, List<BoostTile> tiles)
     {
         _lastTableHasBoosts = true; _boostTable = t;
-        if (t.Manual)
-        {
-            // Set by hand in the farm editor: the hand-made boosts win.
-            Toast?.Invoke($"{t.Name} is set by hand: boosts kept (+{t.SpeedBonus * 100:0}% speed)");
-            return;
-        }
         lock (_farmGate) FarmLogic.ApplyBoosts(t, tiles);
         _dirty = true;
         var names = new[] { "UV lamp", "pump", "fan" }.Where((_, i) => tiles[i].Installed).ToList();
@@ -697,12 +789,21 @@ public sealed class Engine
 
     // ---------------- farm ----------------
 
+    /// <summary>So many looks in a row have to agree, so a flash of purple in passing is not the farm.</summary>
+    private const int FarmLooks = 3;
+
+    /// <summary>Shows the farm panel, or keeps it a little longer. The log says why it opened.</summary>
+    private void KeepFarm(DateTime now, string why)
+    {
+        if (now > _farmUntil) Log.Write("farm: " + why);
+        _farmUntil = now.AddSeconds(8);
+    }
+
     private async Task ScanFarm(Rectangle game)
     {
         _farmHits = await SeesOwnFarm(game) ? _farmHits + 1 : 0;
-        if (_farmHits < 2) return;
-        if (DateTime.Now > _farmUntil) Log.Write("farm: in your grow room");
-        _farmUntil = DateTime.Now.AddSeconds(15);
+        if (_farmHits < FarmLooks) return;
+        KeepFarm(DateTime.Now, "in your grow room, light " + _farmLight);
     }
 
     /// <summary>
@@ -713,8 +814,11 @@ public sealed class Engine
     internal async Task<bool> SeesOwnFarm(Rectangle game)
     {
         var scene = new Rectangle(game.Left + game.Width * 15 / 100, game.Top + game.Height * 15 / 100, game.Width * 70 / 100, game.Height * 70 / 100);
+        // First a thin band through the middle: nothing purple there, nothing more to look at.
+        using (var band = GrabScreen(new Rectangle(scene.X, scene.Y + scene.Height * 45 / 100, scene.Width, Math.Max(1, scene.Height * 6 / 100))))
+            if (FarmLogic.PurpleShare(band) < FarmLogic.PurpleThreshold / 5) return false;
         using (var sc = GrabScreen(scene))
-            if (FarmLogic.PurpleShare(sc) < FarmLogic.PurpleThreshold) return false;
+            if (!FarmLogic.GrowLight(sc, out _farmLight)) return false;
         var strip = new Rectangle(game.Left + game.Width * 40 / 100, game.Top + game.Height * 89 / 100, game.Width * 20 / 100, game.Height * 8 / 100);
         using var shot = GrabScreen(strip);
         return ScreenReader.AtHome(await _ocr.ReadAsync(shot, strip.Location, 2.0));
@@ -727,7 +831,7 @@ public sealed class Engine
         var region = HarvestWatch.Region(game);
         using (var shot = GrabScreen(region)) fill = await HarvestWatch.Look(_ocr, shot, region.Location, game, _harvest.Active);
         var now = DateTime.Now;
-        if (fill != null) _farmUntil = now.AddSeconds(15);
+        if (fill != null) KeepFarm(now, "harvest bar");
         bool was = _harvest.Active;
         if (_harvest.Feed(fill)) OnHarvestSeen(now);
         else if (was && !_harvest.Active) Log.Write($"farm: harvest bar stopped at {_harvest.Reached * 100:0}%, not counted");
@@ -735,11 +839,10 @@ public sealed class Engine
 
     internal void OnHarvestSeen(DateTime now)
     {
-        List<FarmTable> hit; bool first;
-        lock (_farmGate) hit = FarmTimer.HarvestSeen(_s.Farm, _harvestRound, _harvestAt, now, out first);
-        _harvestAt = now; _harvestNo = first ? 1 : _harvestNo + 1;
-        Log.Write($"farm: harvest seen (no. {_harvestNo} this visit), started {(hit.Count == 0 ? "nothing" : string.Join(", ", hit.Select(t => t.Name)))}");
-        if (hit.Count == 0) return;
+        FarmTable? hit;
+        lock (_farmGate) hit = FarmTimer.HarvestSeen(_s.Farm, _harvestRound, now, out _, now - _growAt < TimeSpan.FromSeconds(15) ? _lastTable : null);
+        Log.Write($"farm: harvest seen (no. {_harvestRound.Count} this visit), started {hit?.Name ?? "nothing: not a table I know"}");
+        if (hit == null && _harvestRound.Guesses.Count == 0) return;
         _dirty = _harvestTell = true;
         SessionChanged?.Invoke();
     }
@@ -750,11 +853,11 @@ public sealed class Engine
     /// </summary>
     internal void TellHarvest(DateTime now)
     {
-        if (!_harvestTell || _harvest.Active || now - _harvestAt < TimeSpan.FromSeconds(8)) return;
+        if (!_harvestTell || _harvest.Active || now - _harvestRound.Last < TimeSpan.FromSeconds(8)) return;
         _harvestTell = false;
         TimeSpan? next;
         lock (_farmGate) next = FarmTimer.NextReady(_s.Farm, now);
-        Toast?.Invoke($"{_harvestNo} table{(_harvestNo == 1 ? "" : "s")} harvested, timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
+        Toast?.Invoke($"{_harvestRound.Count} table{(_harvestRound.Count == 1 ? "" : "s")} harvested, timer started" + (next is { } n ? " · next ready in " + FarmTimer.Short(n) : ""));
     }
 
     /// <summary>"I just harvested everything" (Ctrl+Shift+F, or the button in the control window): every planted slot starts over now.</summary>

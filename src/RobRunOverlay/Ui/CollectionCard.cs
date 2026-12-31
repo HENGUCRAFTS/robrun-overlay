@@ -19,7 +19,7 @@ public static class CollectionCard
 
     private static readonly Brush HeadBg = Theme.Frozen(Color.FromArgb(0xF0, 0x0E, 0x10, 0x13));
     private static readonly Brush SetBg = Theme.Frozen(Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF));
-    private static readonly Brush TileBg = Theme.Frozen(Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF));
+    private static readonly Brush TileBg = Theme.Frozen(Color.FromArgb(0x30, 0xFF, 0xFF, 0xFF));
     private static readonly Brush TileEmpty = Theme.Frozen(Color.FromArgb(0x0C, 0xFF, 0xFF, 0xFF));
     private static readonly Brush Quiet = Theme.Frozen(Color.FromRgb(0xB4, 0xBA, 0xC2));   // Theme.Dim is too dark over a bright scene
 

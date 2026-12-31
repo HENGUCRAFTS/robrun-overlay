@@ -18,6 +18,10 @@ public sealed record TableView(int Tab, Rectangle Grid, List<int[]> Ticks, List<
     public string Tier => CollectionTable.Tiers[Tab];
     public int Total => Ticks.Count + Counts.Count;
     public bool Ticked(int cell) => Ticks.Any(t => t.Contains(cell));
+    /// <summary>Nothing in the cells changed.</summary>
+    public bool SameAs(TableView o) => Tab == o.Tab && PackReady == o.PackReady && Ticks.Count == o.Ticks.Count && Ticks.Zip(o.Ticks).All(t => t.First.SequenceEqual(t.Second))
+        && Enumerable.Range(0, CollectionTable.Columns * CollectionTable.Rows).All(c => CollectionTable.Difference(Pixels, o.Pixels, c) < CollectionTable.SameItem);
+
     public TableLook Look() => new() { Tab = Tab, Total = Total, Ticked = Ticks.SelectMany(t => t).Order().ToList(), Counted = Counts.Select(c => c.Cell).Order().ToList(), Pixels = Pixels };
 }
 
@@ -76,7 +80,43 @@ public static class CollectionTable
 
     private static (int R, int G, int B) Rgb(int p) => ((p >> 16) & 255, (p >> 8) & 255, p & 255);
     internal static bool Lime(int p) { var (r, g, b) = Rgb(p); return g > 200 && r > 140 && b < 120 && g - b > 110 && g >= r; }
+    /// <summary>The tick with its soft edges.</summary>
+    internal static bool Limeish(int p) { var (r, g, b) = Rgb(p); return g > 110 && g - b > 70 && r - b > 30; }
     private static bool White(int p) { var (r, g, b) = Rgb(p); int lo = Math.Min(r, Math.Min(g, b)); return lo > 170 && Math.Max(r, Math.Max(g, b)) - lo < 40; }
+
+    /// <summary>Where the table is on a normal wide screen, in the middle of the window. What is read from the screen goes before this.</summary>
+    public static Rectangle UsualGrid(Rectangle game)
+    {
+        double ui = game.Height / 1080.0;
+        return new Rectangle((int)Math.Round(game.Left + game.Width / 2.0 - 346 * ui), (int)Math.Round(game.Top + 269 * ui), (int)Math.Round(Columns * Pitch * ui), (int)Math.Round(Rows * Pitch * ui));
+    }
+
+    /// <summary>The strip with the four tabs, and everything from there down to the PACK button.</summary>
+    public static Rectangle TabStrip(Rectangle grid, double ui) => Rectangle.FromLTRB(grid.Left, grid.Top + (int)((TabY - 14) * ui), grid.Right, grid.Top + (int)((TabY + 14) * ui));
+    public static Rectangle Area(Rectangle grid, double ui) => Rectangle.FromLTRB(grid.Left, grid.Top - (int)(90 * ui), grid.Right, grid.Bottom + (int)(240 * ui));
+
+    /// <summary>
+    /// A look without reading any text, so it takes a few milliseconds. Null without exactly one lime tab. Counts are only
+    /// places with white writing: what they say is read later, and only where an item needs more than one.
+    /// </summary>
+    public static TableView? Glance(PixelGrid px, Rectangle grid, double ui)
+    {
+        if (ActiveTab(px, grid, ui) is not { } tab) return null;
+        var ticks = Ticks(px, grid, ui);
+        var counts = Enumerable.Range(0, Columns * Rows).Where(c => !ticks.Any(t => t.Contains(c)) && HasText(px, Cell(grid, c))).Select(c => new TableCount(c, null, null)).ToList();
+        return new TableView(tab, grid, ticks, counts, PackReady(px, grid, ui), Coarse(px, grid));
+    }
+
+    /// <summary>What the writing in a cell's corner looks like, to know when it changes.</summary>
+    internal static string CountPrint(PixelGrid px, Rectangle grid, int cell)
+    {
+        var a = CountArea(Cell(grid, cell)); a.Intersect(new Rectangle(px.Origin.X, px.Origin.Y, px.W, px.H));
+        var sb = new System.Text.StringBuilder();
+        for (int y = a.Top; y < a.Bottom; y++) { int bits = 0; for (int x = a.Left; x < a.Right; x++) { bits = bits << 1 | (White(px.P[(y - px.Origin.Y) * px.W + x - px.Origin.X]) ? 1 : 0); if ((x - a.Left) % 16 == 15) { sb.Append((char)bits); bits = 0; } } sb.Append((char)bits); }
+        return sb.ToString();
+    }
+
+    internal static Task<TableCount?> ReadCount(Ocr ocr, PixelGrid px, Rectangle grid, int cell, double ui) => ReadCount(ocr, px, Cell(grid, cell), ui);
 
     /// <summary>Null when this is not the Collection Table.</summary>
     public static async Task<TableView?> Read(Ocr ocr, Bitmap shot, Point origin, List<OcrLine> lines, double ui)
@@ -84,7 +124,7 @@ public static class CollectionTable
         if (Anchor(lines) is not { } anchor) return null;
         var grid = GridAt(anchor, ui);
         // The tabs above the grid down to the PACK button below it.
-        var area = Rectangle.FromLTRB(grid.Left, grid.Top - (int)(90 * ui), grid.Right, grid.Bottom + (int)(240 * ui));
+        var area = Area(grid, ui);
         area.Intersect(new Rectangle(origin, shot.Size));
         if (area.Width < grid.Width || area.Top > grid.Top - (int)(60 * ui) || area.Bottom < grid.Bottom) return null;
         PixelGrid px;
@@ -126,6 +166,8 @@ public static class CollectionTable
         }).ToList();
         return lit.Count == 1 ? lit[0] : null;
     }
+
+    public static bool TabLit(PixelGrid px, Rectangle grid, double ui) => ActiveTab(px, grid, ui) != null;
 
     private static bool PackReady(PixelGrid px, Rectangle grid, double ui)
     {
@@ -285,8 +327,9 @@ public static class CollectionTable
 }
 
 /// <summary>
-/// Follows the player's own Collection Table: which set each tier is on, and what is handed in. The first time a set is
-/// seen the player points at one of its items (the item box has the name); after that it is known by its looks.
+/// Follows the player's own Collection Table: which set each tier is on, and what is handed in. The items'
+/// pictures tell which set lies there. Without those, the first time a set is seen the player points at one of its items
+/// (the item box has the name); after that it is known by its looks.
 /// </summary>
 public sealed class CollectionWatch
 {
@@ -295,8 +338,53 @@ public sealed class CollectionWatch
     private DateTime _seenAt = DateTime.MinValue;
     private (CollectionSet Set, int Tab)? _pointed;      // pointed at before there was a clear view of the table
     private readonly HashSet<string> _told = new();      // hints, once per visit
+    private readonly Func<string, ItemArt?> _art;
+    private (TableView View, ItemMatch.Found? Found)? _matched;
+    private int _still;                                  // looks in a row with nothing changed
+    private DateTime _glanceAt = DateTime.MinValue, _knownAt = DateTime.MinValue;
 
-    public CollectionWatch(Store s) => _s = s;
+    public CollectionWatch(Store s, Func<string, ItemArt?>? art = null) { _s = s; _art = art ?? Icons.Art; }
+
+    /// <summary>The table is on screen and its set is known by the pictures: nothing else has to be read.</summary>
+    public bool Known(DateTime now) => Open(now) && now - _knownAt < TimeSpan.FromSeconds(1);
+
+    /// <summary>
+    /// A quick look at the table, several times a second: the pictures tell the set at once. Null when there is nothing to
+    /// say. <paramref name="count"/> gives what the writing in a cell says, or null while that is not read yet.
+    /// </summary>
+    public string? Glance(TableView v, PixelGrid px, Func<int, TableCount?> count, DateTime now)
+    {
+        // Something not known is looked at once more: it may have been fading in.
+        if (_matched is { } m && m.View.SameAs(v) && (m.Found != null || _still != 2)) _still++;
+        else
+        {
+            var found = ItemMatch.Find(px, v.Grid, _s.Sets.Where(x => x.Tier == v.Tier), _art);
+            if (found != null && _matched?.Found?.Set != found.Set) Log.Write($"table: {string.Join(", ", found.Set.Items.Select(i => i.Name))} by their pictures ({found.Fit:0.00}, next {found.Next:0.00})");
+            _still = _matched is { } o && o.View.SameAs(v) ? 3 : 0; _matched = (v, found);
+        }
+        if (_matched?.Found is not { } f) return null;
+        if (!Open(now)) { _told.Clear(); _last = _good = null; _pointed = null; }
+        _seenAt = _glanceAt = _knownAt = now; _now = v;
+        string? say = Use(f.Set, null);
+
+        void Has(SetItem i, int n) { if (n > i.Have && i.Count(n)) Changed = true; }
+        // Finished on the list, nothing in the table: that one was packed and the same set came back. Only when all is still:
+        // the ticks may come in a moment after the items.
+        if (f.Cells.All(c => c.Length > 0) && _still >= 3 && v.Ticks.Count == 0 && !v.PackReady && f.Set.Complete()) { foreach (var i in f.Set.Items) i.Count(0); Changed = true; }
+        for (int k = 0; k < f.Cells.Length; k++)
+        {
+            var it = f.Set.Items[k]; var on = f.Cells[k];
+            // The one item that was not found has the one tick or count that is left over.
+            if (on.Length == 0 && f.Whole && v.Total == f.Cells.Length)
+                on = v.Ticks.Concat(v.Counts.Select(c => new[] { c.Cell })).Where(c => !f.Cells.Any(o => o.Intersect(c).Any())).ToList() is { Count: 1 } left ? left[0] : on;
+            if (f.Whole && v.PackReady || v.Ticks.Any(t => t.Intersect(on).Any())) Has(it, it.Need());
+            else if (on.Length > 0 && it.Need() > 1 && count(on[^1]) is { Have: { } n } c && c.Need == it.Need()) Has(it, n);
+        }
+        return say;
+    }
+
+    /// <summary>The quick look finds no table any more.</summary>
+    public void Gone(DateTime now) { if (_glanceAt == _seenAt && now - _glanceAt > TimeSpan.FromMilliseconds(250)) _seenAt = DateTime.MinValue; }
 
     /// <summary>Something on the list changed since this was last set to false.</summary>
     public bool Changed { get; set; }
@@ -334,7 +422,7 @@ public sealed class CollectionWatch
     /// <summary>The player has the mouse on an item in the table and its name was read.</summary>
     public string? Pointed(string title, Point cursor, DateTime now)
     {
-        if (!Open(now) || CollectionTable.CellAt(_now!.Grid, cursor) is not { } cell) return null;
+        if (!Open(now) || Known(now) || CollectionTable.CellAt(_now!.Grid, cursor) is not { } cell) return null;
         if (Icons.CollectionName(_s, title) is not { } name) return null;
         var with = _s.Sets.Where(x => CollectionSet.Tiers.Contains(x.Tier) && x.Items.Any(i => i.Name == name)).ToList();
         if (with.Any(x => x.Tier == _now.Tier)) with.RemoveAll(x => x.Tier != _now.Tier);

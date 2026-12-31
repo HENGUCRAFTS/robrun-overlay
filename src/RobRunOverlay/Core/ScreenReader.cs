@@ -259,6 +259,14 @@ public static class ScreenReader
                     .OrderByDescending(l => l.WordHeight).FirstOrDefault();
     }
 
+    /// <summary>The TAKE button under it. Its own word is in the display font, so its place is measured from the plain words above.</summary>
+    public static Rectangle DeskTakeButton(List<OcrLine> lines, double ui)
+    {
+        if (lines.FirstOrDefault(l => Regex.IsMatch(l.Upper, @"^\s*TAKE\s+CASH\b")) is { } a) return new Rectangle(a.Box.Left, a.Box.Top + (int)(150 * ui), (int)(388 * ui), (int)(60 * ui));
+        if (lines.FirstOrDefault(l => l.Upper.Contains("INVENTORY LIMIT")) is { } b) return new Rectangle(b.Box.Left - (int)(108 * ui), b.Box.Top + (int)(114 * ui), (int)(388 * ui), (int)(60 * ui));
+        return Rectangle.Empty;
+    }
+
     /// <summary>
     /// Reads a dollar figure in the game's display font after OCR. Letters that look like digits are mapped back,
     /// and the result must keep proper digit grouping. Only readings where the $ itself was seen (as $ or S) count:
@@ -275,6 +283,20 @@ public static class ScreenReader
             sb.Append(c switch { 'I' or 'l' or '|' or '!' or 'i' or 'L' => '1', 'O' or 'o' or 'D' or 'Q' => '0', 'Z' or 'z' => '2', 'B' => '8', 'G' => '6', 'S' or 's' => '5', _ => c });
         var m = Regex.Match(sb.ToString(), @"^(\d{1,3}(?:[.,]\d{3})*)$");
         return m.Success ? ParseMoney(m.Groups[1].Value) : null;
+    }
+
+    /// <summary>A figure known to be digits only: letters that look like one are mapped back, dots and spaces dropped. Null when anything else is in it.</summary>
+    public static string? PlainDigits(string text)
+    {
+        var sb = new System.Text.StringBuilder();
+        foreach (char c in text)
+        {
+            if (c is ' ' or '.' or ',' or '\'') continue;
+            char d = c switch { 'I' or 'l' or '|' or '!' or 'i' or 'L' => '1', 'O' or 'o' or 'D' or 'Q' or 'U' => '0', 'Z' or 'z' => '2', 'B' => '8', 'G' => '6', 'S' or 's' => '5', 'A' => '4', 'T' => '7', _ => c };
+            if (d is < '0' or > '9') return null;
+            sb.Append(d);
+        }
+        return sb.Length == 0 ? null : sb.ToString();
     }
 
     /// <summary>

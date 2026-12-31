@@ -199,6 +199,93 @@ public sealed class Ocr
         return (await Task.WhenAll(reads)).Select(Joined).ToList();
     }
 
+    /// <summary>
+    /// The laundry table's lime figure. The text reader takes this font's $ for a 5, so the letters are taken apart first:
+    /// the $ is the one that sticks out above and below the digits. It is left out, the rest is read with more room between.
+    /// How many digits there are is known then, so a reading with another number of them is thrown away.
+    /// </summary>
+    public async Task<long?> ReadLimeAmountAsync(Bitmap src, Rectangle local)
+    {
+        local.Inflate(local.Height * 2, (int)(local.Height * 0.45));
+        local.Intersect(new Rectangle(0, 0, src.Width, src.Height));
+        if (local.Width < 8 || local.Height < 6) return null;
+        const int scale = 4;
+        int w = local.Width * scale, h = local.Height * scale;
+        using var big = new Bitmap(w, h, PixelFormat.Format32bppArgb);
+        using (var g = Graphics.FromImage(big))
+        {
+            g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+            g.DrawImage(src, new Rectangle(0, 0, w, h), local, GraphicsUnit.Pixel);
+        }
+        var lime = new int[w * h];
+        var px = Pixels(big);
+        for (int i = 0; i < lime.Length; i++) lime[i] = Math.Min((px[i] >> 16) & 255, (px[i] >> 8) & 255) - (px[i] & 255);
+        System.Buffers.ArrayPool<int>.Shared.Return(px);
+        // Small figures run into each other at their soft edges: then only the brighter middle of them is looked at.
+        if ((Digits(75) ?? Digits(105) ?? Digits(135) ?? Digits(160)) is not { } digits) return null;
+        int tall = digits.Max(p => p.Height);
+
+        List<Rectangle>? Digits(int min)
+        {
+            var parts = new List<Rectangle>();
+            for (int x = 0, from = -1, top = h, bottom = 0; x <= w; x++)
+            {
+                bool any = false;
+                if (x < w) for (int y = 0; y < h; y++) if (lime[y * w + x] > min) { any = true; top = Math.Min(top, y); bottom = Math.Max(bottom, y + 1); }
+                if (any) { if (from < 0) from = x; continue; }
+                if (from >= 0 && bottom - top >= scale) parts.Add(new Rectangle(from, top, x - from, bottom - top));
+                from = -1; top = h; bottom = 0;
+            }
+            if (parts.Count < 2) return null;
+            var sign = parts[0]; parts.RemoveAt(0);
+            int tall = parts.Max(p => p.Height);
+            if (sign.Height < tall * 1.08 || sign.Height > tall * 1.6 || sign.Top <= 0 || sign.Bottom >= h) return null;
+            if (sign.Width > tall * 0.62 || parts.Any(p => p.Width > tall * 0.54)) return null;     // two in one
+            var found = parts.Where(p => p.Height > tall * 0.8).ToList();
+            // Dots only where a figure has them: before every third digit from the end.
+            int after = 0;
+            foreach (var p in Enumerable.Reverse(parts))
+            {
+                if (p.Height > tall * 0.8) after++;
+                else if (p.Height > tall * 0.4 || after == 0 || after % 3 != 0) return null;
+            }
+            return parts.Count - found.Count == (found.Count - 1) / 3 ? found : null;
+        }
+
+        // Short figures are often skipped by the text reader, so they are written several times in a row.
+        int times = digits.Count >= 6 ? 1 : (int)Math.Ceiling(7.0 / digits.Count), count = digits.Count;
+        var row = Enumerable.Repeat(digits, times).SelectMany(d => d).ToList();
+        var votes = new Dictionary<long, int>();
+        foreach (var (size, gap) in new[] { (44, 0.16), (60, 0.16), (52, 0.3), (36, 0.22), (72, 0.1) })
+        {
+            double z = size / (double)tall;
+            int space = (int)(size * gap) + 1, pad = size / 2;
+            using var line = new Bitmap(row.Sum(p => (int)(p.Width * z) + space) + pad * 2, size + pad * 2, PixelFormat.Format32bppArgb);
+            using (var g = Graphics.FromImage(line))
+            using (var dark = new ImageAttributes())
+            {
+                // Lime on dark becomes black on white: blue hardly changes, red and green do.
+                dark.SetColorMatrix(new ColorMatrix(new[] { new[] { -0.7f, -0.7f, -0.7f, 0, 0 }, new[] { -0.7f, -0.7f, -0.7f, 0, 0 }, new[] { 0.4f, 0.4f, 0.4f, 0, 0 }, new float[] { 0, 0, 0, 1, 0 }, new[] { 1.2f, 1.2f, 1.2f, 0, 1 } }));
+                g.Clear(Color.White);
+                g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                int x = pad;
+                foreach (var p in row)
+                {
+                    var to = new Rectangle(x, pad - (int)((digits[0].Top - p.Top) * z), (int)(p.Width * z), (int)(p.Height * z));
+                    g.DrawImage(big, to, p.X, p.Y, p.Width, p.Height, GraphicsUnit.Pixel, dark);
+                    x += to.Width + space;
+                }
+            }
+            string text = string.Concat((await ReadAsync(line, Point.Empty, 1.0)).Select(l => l.Text));
+            if (ScreenReader.PlainDigits(text) is not { } t || t.Length != row.Count) continue;
+            for (int i = 0; i < times; i++)
+                if (long.TryParse(t.AsSpan(i * count, count), out long v) && v.ToString().Length == count) votes[v] = votes.GetValueOrDefault(v) + 1;
+            if (votes.Any(x => x.Value >= times * 2 + 1)) break;
+        }
+        var best = votes.OrderByDescending(v => v.Value).FirstOrDefault();
+        return best.Value >= Math.Max(2, times) && votes.Count(v => v.Value == best.Value) == 1 ? best.Key : null;
+    }
+
     /// <summary>Re-reads a big dollar figure in the display font: the same clean-up as headings, scored as money.</summary>
     public async Task<long?> ReadAmountAsync(Bitmap src, Rectangle local, bool widen = true)
     {

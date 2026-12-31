@@ -13,6 +13,11 @@ public static class PatchNotes
 
     public static readonly IReadOnlyList<Note> All = new Note[]
     {
+        new("0.3.2", new(2026, 12, 31),
+            "Weed farm: no made-up tables, one harvest restarts one table",
+            "Collection Table: your set shows up at once, no pointing needed",
+            "Buying, selling and the laundry table show in your net at once",
+            "The farm panel no longer pops up away from your farm"),
         new("0.3.1", new(2026, 12, 30),
             "The collection list now sits under the session bar",
             "Point at an item in your Collection Table and the list fills itself in"),

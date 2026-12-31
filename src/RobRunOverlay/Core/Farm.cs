@@ -19,10 +19,24 @@ public static class FarmLogic
     // ---------------------------------------------------------------- the room
 
     /// <summary>Share of the scene lit by the farm's purple grow lights. The farm room scores about 0.29, the stairs and the rest of the hideout under 0.01.</summary>
-    public static double PurpleShare(Bitmap b)
+    public static double PurpleShare(Bitmap b) => PurpleShare(b, 0, b.Height);
+
+    /// <summary>
+    /// The grow lights colour the whole room: ceiling, walls and floor. A purple evening sky, a neon sign or a painted
+    /// wall fills only a part of the view. Top, middle and bottom each need some.
+    /// </summary>
+    public static bool GrowLight(Bitmap b, out string shares)
+    {
+        double all = PurpleShare(b), least = 1;
+        shares = $"{all:0.00}";
+        for (int i = 0; i < 3; i++) { double part = PurpleShare(b, b.Height * i / 3, b.Height * (i + 1) / 3); shares += $" {part:0.00}"; least = Math.Min(least, part); }
+        return all >= PurpleThreshold && least >= PurpleThreshold / 2;
+    }
+
+    private static double PurpleShare(Bitmap b, int top, int bottom)
     {
         int n = 0, p = 0;
-        for (int y = 0; y < b.Height; y += 12)
+        for (int y = top; y < bottom; y += 12)
             for (int x = 0; x < b.Width; x += 12)
             {
                 var c = b.GetPixel(x, y);
@@ -66,6 +80,9 @@ public static class FarmLogic
         return Rectangle.FromLTRB(grow.Left - grow.Height, grow.Bottom, bag, screenBottom);
     }
 
+    /// <summary>The six holes: 3 x 2 cells of 152 px at 1080p, just under the heading.</summary>
+    public static Rectangle PlantArea(Rectangle bounds, double ui) => new(bounds.Left, bounds.Top, (int)(490 * ui), (int)(325 * ui));
+
     public static List<GrowPlant> ReadPlants(List<Rectangle> takes, Bitmap shot, Point origin, double ui, Rectangle bounds = default)
     {
         var list = new List<GrowPlant>();
@@ -90,6 +107,10 @@ public static class FarmLogic
         {
             int cx = t.Left + t.Width / 2 - origin.X, top = t.Top - origin.Y;
             double? best = null; int bestRun = 0;
+            // The bar is a thin line. Under the mouse the button turns as grey as the bar's track and is just as wide, so
+            // whatever is tall, or still part of the button the search starts in, is not the bar.
+            int tall = 0; double? inRun = null; int inLen = 0; bool button = true;
+            void Close() { if (inRun != null && !button && tall <= 9 * ui && inLen > bestRun) { best = inRun; bestRun = inLen; } tall = 0; inRun = null; inLen = 0; button = false; }
             int half = (int)(80 * ui);
             for (int y = top - 2; y > top - 45 * ui && y > 0; y--)
             {
@@ -110,11 +131,15 @@ public static class FarmLogic
                         runStart = -1;
                     }
                 }
-                if (bestLen < 80 * ui || bestLen <= bestRun) continue;
+                // Less than the full width: something covers part of it, and the share would be wrong.
+                if (bestLen < 124 * ui) { Close(); continue; }
+                tall++;
+                if (bestLen <= inLen) continue;
                 int fill = 0;
                 for (int x = bestStart; x < bestStart + bestLen; x++) if (kinds[x - x0] == 2) fill++;
-                bestRun = bestLen; best = Math.Round((double)fill / bestLen, 3);
+                inLen = bestLen; inRun = Math.Round((double)fill / bestLen, 3);
             }
+            Close();
             if (best is not double prog) continue;
             // The slot colour fades in towards the bottom: sample just above the bar, left of the plant.
             var bgAt = new Point(Math.Clamp(cx - (int)(66 * ui), 0, shot.Width - 1), Math.Clamp(top - (int)(32 * ui), 0, shot.Height - 1));
@@ -138,6 +163,11 @@ public static class FarmLogic
     // ---------------------------------------------------------------- Modify screen
 
     public static OcrLine? BoostCaption(IEnumerable<OcrLine> lines) => lines.FirstOrDefault(l => Regex.IsMatch(l.Upper, @"SPEED\s*BOOST"));
+
+    /// <summary>On the Modify screen that caption stands right under the GROW TABLE title. An item box about a fan or lamp can have both words too.</summary>
+    public static bool UnderTitle(OcrLine caption, IEnumerable<OcrLine> lines, IEnumerable<(string Header, Rectangle Box)> headers, double ui) =>
+        headers.Concat(lines.Select(l => (Header: l.Text, l.Box))).Any(h => Regex.IsMatch(h.Header.ToUpperInvariant(), @"^\W*GROW\s*TABLE\W*$")
+            && Math.Abs(caption.Box.Left - h.Box.Left) < 30 * ui && caption.Box.Top - h.Box.Top is var d && d > 25 * ui && d < 65 * ui);
 
     /// <summary>The three boost slots under "Process speed boost": UV lamp, water pump, fan (the order the game draws them).</summary>
     public static List<BoostTile> ReadBoosts(OcrLine caption, Bitmap shot, Point origin, double ui)

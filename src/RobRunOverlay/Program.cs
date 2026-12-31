@@ -426,17 +426,43 @@ public static class Program
             Mask.Rects = Array.Empty<Rectangle>();
         }
         {
-            var ct = new CashTracker(); var cs = new Session(); var t0 = DateTime.Now;
-            void Twice(Func<CashTracker.Result?> f) { f(); }
-            ct.ObserveDesk(cs, 11_462); var d0 = ct.ObserveDesk(cs, 11_462);
-            Check("desk: first reading is the baseline", d0 is { Kind: null } && cs.LastDesk == 11_462);
-            ct.ObserveDesk(cs, 31_462); var d1 = ct.ObserveDesk(cs, 31_462);
-            Check("desk: laundered cash is income", d1 is { Kind: MoneyKind.Income, Amount: 20_000 }, d1?.ToString() ?? "null");
-            ct.Observe(cs, 15_338, t0, false, false, null); ct.Observe(cs, 15_338, t0.AddSeconds(1), false, false, null);
-            ct.ObserveDesk(cs, 1_462); var d2 = ct.ObserveDesk(cs, 1_462);
-            Check("desk: taking cash out is not spending", d2 is { Kind: null } && cs.PendingTransfer == 30_000);
-            ct.Observe(cs, 45_338, t0.AddSeconds(30), false, false, null); var w1 = ct.Observe(cs, 45_338, t0.AddSeconds(31), false, false, null);
-            Check("desk: the wallet rise from it is not income", w1 is { Kind: null } && cs.PendingTransfer == 0, w1?.ToString() ?? "null");
+            var ct = new CashTracker(); var cs = new Session(); var t0 = DateTime.Now; int sec = 0;
+            CashTracker.Result? Desk(long v, int wait = 1, bool taken = false) => ct.ObserveDesk(cs, v, t0.AddSeconds(sec += wait), taken, sure: true);
+            CashTracker.Result? Wallet(long v) => ct.Observe(cs, v, t0.AddSeconds(sec += 1), false, false, null, sure: true);
+            Check("table: a figure read once does not count", ct.ObserveDesk(cs, 11_462, t0) == null && cs.LastDesk == null);
+            Check("table: the first figure is where it starts", Desk(11_462) is { Kind: null } && cs.LastDesk == 11_462);
+            Check("table: money put there is income at once", Desk(31_462) is { Kind: MoneyKind.Income, Amount: 20_000 });
+            Wallet(300_000);
+            var a = Desk(131_462);
+            Check("table: money already counted moves, net stays", a is { Kind: null } && a.Note.Contains("already in your net") && cs.LastCash == 200_000, $"{a} {cs.LastCash}");
+            Check("table: the wallet being lower after is not spending", Wallet(200_000) == null);
+            var b = Desk(381_462);
+            Check("table: only the new part of a bigger pile is income", b is { Kind: MoneyKind.Income, Amount: 50_000 } && cs.LastCash == 0, $"{b} {cs.LastCash}");
+            Check("table: and nothing is counted again later", Wallet(1_000) is { Kind: MoneyKind.Income, Amount: 1_000 });
+            Check("table: laundering while you watch is left alone", Desk(380_562) == null && Desk(379_662) == null && cs.LastCash == 1_000);
+            Check("table: laundering while you are away too", Desk(200_000, wait: 3600) == null && cs.LastCash == 1_000);
+            Check("table: taking cash back is no income and no loss", Desk(150_000) is { Kind: null } && cs.LastCash == 51_000 && Wallet(51_000) == null, $"{cs.LastCash}");
+            Check("table: a small take, by its button", Desk(149_000, taken: true) is { Kind: null } && cs.LastCash == 52_000);
+            ct.NoteLogged(MoneyKind.Income, 30_000);
+            {
+                var ft = new CashTracker(); var fs = new Session { LastDesk = 1_000 }; ft.NoteLogged(MoneyKind.Income, 30_000);
+                Check("table: a fence sale put there before any balance was seen", ft.ObserveDesk(fs, 31_000, t0, sure: true) is { Kind: null } && ft.ObserveDesk(fs, 36_000, t0.AddSeconds(1), sure: true) is { Kind: MoneyKind.Income, Amount: 5_000 });
+            }
+            Check("table: a fence sale put straight on the table", Desk(231_000) is { Kind: null } && cs.LastCash == 0 && Wallet(500) is { Kind: MoneyKind.Income, Amount: 500 }, $"{cs.LastCash}");
+        }
+        {
+            var plan = new ReadPlan(); var t = new DateTime(2026, 12, 31, 12, 0, 0);
+            List<int> Reads(int ms, Action<int>? at = null) { var l = new List<int>(); for (int i = 0; i < ms; i += 10) { at?.Invoke(i); if (plan.Due(t.AddMilliseconds(i))) { plan.Started(t.AddMilliseconds(i)); l.Add(i); } } t = t.AddMilliseconds(ms); return l; }
+            var quiet = Reads(5000);
+            Check("plan: nothing happens, a read now and then", quiet.Count == 4, string.Join(" ", quiet));
+            plan.Started(t); t = t.AddMilliseconds(300); plan.Poke(t, true); var r = Reads(1400);
+            Check("plan: a click is read within 50 ms, then followed", r.Count == 5 && r[0] <= 50 && r[1] <= 250, string.Join(" ", r));
+            var m = Reads(3000, i => { if (i % 60 == 0) plan.Poke(t.AddMilliseconds(i), true); });
+            Check("plan: wild clicking stays bounded", m.Count <= 3000 / ReadPlan.Gap + 1 && m.Count > 8, $"{m.Count}");
+            Reads(3000); plan.Again(t); r = Reads(400);
+            Check("plan: a new figure is checked right away", r.Count >= 1 && r[0] <= ReadPlan.Gap, string.Join(" ", r));
+            m = Reads(3000, i => plan.Again(t.AddMilliseconds(i)));
+            Check("plan: something that flickers does not keep it busy", m.Count <= 10, $"{m.Count}");
         }
         Check("display amount: $ read as S, I as 1", ScreenReader.ParseDisplayAmount("SII.462") == 11_462 && ScreenReader.ParseDisplayAmount("$11.462") == 11_462);
         Check("display amount: a leading 5 is not trusted", ScreenReader.ParseDisplayAmount("51.462") == null && ScreenReader.ParseDisplayAmount("$1.46") == null);
@@ -509,6 +535,7 @@ public static class Program
         Tests.HudTests.Run(Check);
         Tests.CollectionTests.Run(Check);
         Tests.TableTests.Run(Check);
+        Tests.ReactTests.Run(Check);
         File.WriteAllText(Path.Combine(AppContext.BaseDirectory, "selftest.txt"), sb.ToString() + $"\n{fails} failed\n");
         return fails;
     }

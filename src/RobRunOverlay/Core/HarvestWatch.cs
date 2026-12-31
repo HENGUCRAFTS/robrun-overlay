@@ -15,11 +15,12 @@ namespace RobRunOverlay.Core;
 /// </summary>
 public sealed class HarvestWatch
 {
-    /// <summary>Reads are up to half a second apart, so the last one seen can be a good bit short of full.</summary>
+    /// <summary>The last look before the end can be a good bit short of full.</summary>
     public const double Done = 0.75;
 
     private double _max;
-    private int _missed;
+    private int _missed, _sinceDone = 1000;
+    private bool _seenBefore;
 
     public bool Active { get; private set; }
     /// <summary>How far the last bar got, for the log.</summary>
@@ -28,17 +29,24 @@ public sealed class HarvestWatch
     /// <summary>One look at the screen: how full the bar is, 0 when only the word was read, null when it is not there. True when a harvest just finished.</summary>
     public bool Feed(double? fill)
     {
+        _sinceDone++;
         if (fill is double f)
         {
             // Straight on to the next table: the bar starts over without going away.
             bool next = _max >= Done && f > 0 && f < 0.5;
+            bool counts = next && !_seenBefore;
             if (!Active || next) _max = 0;
+            // The bar just counted, back after a few looks that could not read it: not another harvest.
+            if (!Active) _seenBefore = _sinceDone <= 14 && f >= 0.5;
+            else if (next) _seenBefore = false;
             Active = true; _missed = 0;
             Reached = _max = Math.Max(_max, f);
-            return next;
+            if (next) _sinceDone = 0;
+            return counts;
         }
-        if (!Active || ++_missed < 3) return false;       // a missed read or two in the middle is not the end
-        bool done = _max >= Done;
+        if (!Active || ++_missed < (_max >= 0.95 ? 2 : 4)) return false;       // a missed read or two in the middle is not the end
+        bool done = _max >= Done && !_seenBefore;
+        if (done) _sinceDone = 0;
         Active = false; _max = 0; _missed = 0;
         return done;
     }

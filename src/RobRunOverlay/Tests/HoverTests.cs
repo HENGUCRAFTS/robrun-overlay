@@ -110,6 +110,23 @@ internal static class HoverTests
             check("farm panel: purple room outside your base stays closed", !Farm(loot), "");
         }
 
+        using (var dusk = Load(td, "stairs"))
+        {
+            // Your own base, SHIPMENTS on screen, under a purple evening sky.
+            using (var g = Graphics.FromImage(dusk)) g.FillRectangle(new SolidBrush(Color.FromArgb(150, 80, 170)), 0, 0, dusk.Width, dusk.Height * 55 / 100);
+            check("farm panel: purple sky over your base stays closed", !Farm(dusk), "");
+        }
+        using (var shop = Load(td, "shot3"))
+        {
+            var all = new Rectangle(0, 0, shop.Width, shop.Height); frame = shop;
+            OcrLine Line(string t, int x, int y, int w) => new(t, new Rectangle(x, y, w, 24), 24);
+            void Read(params OcrLine[] l) { for (int i = 0; i < 2; i++) e.ReadFarmScreens(shop, all, l.ToList(), ScreenReader.ReadScreen(l.ToList()), shop.Height / 1080.0, DateTime.Now); }
+            Read(Line("Grow Table", 700, 400, 120), Line("$25.000", 700, 440, 90));
+            check("farm panel: a grow table for sale stays closed", !e.FarmOpenForTest, "");
+            Read(Line("Grow Table Fan", 700, 400, 150), Line("Process speed boost +20%", 700, 440, 240));
+            check("farm panel: an item box about a fan stays closed", !e.FarmOpenForTest, "");
+        }
+
         // Reads that overlap: a whole-window read runs beside the item box read in the game.
         string clash = "";
         try

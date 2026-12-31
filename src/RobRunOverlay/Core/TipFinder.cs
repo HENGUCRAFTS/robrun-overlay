@@ -13,9 +13,10 @@ public sealed class PixelGrid
     public readonly Point Origin;
     public readonly int[] P;
 
-    public PixelGrid(Bitmap b, Point origin)
+    /// <param name="reuse">Memory of a grid that is no longer needed, for looks that come many times a second.</param>
+    public PixelGrid(Bitmap b, Point origin, PixelGrid? reuse = null)
     {
-        W = b.Width; H = b.Height; Origin = origin; P = new int[W * H];
+        W = b.Width; H = b.Height; Origin = origin; P = reuse?.P.Length == W * H ? reuse.P : new int[W * H];
         var d = b.LockBits(new Rectangle(0, 0, W, H), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
         try { for (int y = 0; y < H; y++) System.Runtime.InteropServices.Marshal.Copy(d.Scan0 + y * d.Stride, P, y * W, W); }
         finally { b.UnlockBits(d); }

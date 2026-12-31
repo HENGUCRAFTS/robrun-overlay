@@ -64,6 +64,6 @@ If you share your own version, set `UpdateRepo` in `RobRunOverlay.csproj` to you
 
 The code is under the [MIT licence](LICENSE): use it, change it and share it, with no guarantees.
 
-This is a fan project. It is not made by or connected to Kefir. ROB RUN, its item names and its pictures belong to Kefir, and the licence does not cover them. No files from the game are included.
+This is a fan project. It is not made by or connected to Kefir. ROB RUN, its item names and its pictures belong to Kefir, and the licence does not cover them.
 
 Key and room facts were gathered from public fan guides, and the collection sets from [metaforge.app](https://metaforge.app/rob-run/collections). Installing and updating is done by [Velopack](https://velopack.io).

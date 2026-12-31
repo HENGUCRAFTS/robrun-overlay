@@ -13,11 +13,14 @@ internal static class IconTests
 {
     public static void Run(Store s, Action<string, bool, string> check)
     {
-        string dir = Path.Combine(Path.GetTempPath(), "rro-icons-" + Guid.NewGuid().ToString("N")[..6]), prev = Icons.Dir;
+        string dir = Path.Combine(Path.GetTempPath(), "rro-icons-" + Guid.NewGuid().ToString("N")[..6]), prev = Icons.Dir, pictures = Icons.ShippedPictures;
+        ShippedPictures(s, check);
         try
         {
+            Icons.ShippedPictures = "";   // from here on: how it goes without them
             Icons.Init(dir); Icons.SaveInline = true;
             Shipped(s, check);
+            NamedPictures(check);
             Names(s, check);
             if (EditorTests.TestData() is { } td)   // the screenshots are not part of the public source
             {
@@ -30,9 +33,44 @@ internal static class IconTests
         finally
         {
             Icons.SaveInline = false; Mask.Rects = Array.Empty<Rectangle>();
-            Icons.Init(prev);
+            Icons.ShippedPictures = pictures; Icons.Init(prev);
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    /// <summary>A new player has the right picture for every collection item and farm thing, and every set can be told by them.</summary>
+    private static void ShippedPictures(Store s, Action<string, bool, string> check)
+    {
+        string prev = Icons.Dir;
+        try
+        {
+            Icons.Init(Path.Combine(Path.GetTempPath(), "rro-none", "icons"));   // nothing of the player's own
+            var names = s.Sets.Where(x => CollectionSet.Tiers.Contains(x.Tier)).SelectMany(x => x.Items).Select(i => i.Name).Distinct().ToList();
+            var none = names.Where(n => Icons.Art(n) == null || Icons.Item(n) is not System.Windows.Media.Imaging.BitmapSource { IsFrozen: true }).ToList();
+            check("pictures in the download: every collection item", names.Count >= 108 && none.Count == 0, $"{names.Count} items, missing {string.Join(", ", none)}");
+            var farm = new[] { "plant-Uncommon", "plant-Epic", "plant-Legendary", Icons.Ripe, "boost-0", "boost-1", "boost-2" };
+            check("pictures in the download: the farm", farm.All(k => Icons.Get(k) is System.Windows.Media.Imaging.BitmapSource b && b.PixelHeight > 120), "");
+            long size = Directory.GetFiles(Icons.ShippedPictures, "*.png").Sum(f => new FileInfo(f).Length);
+            check("pictures in the download: small", size < 3_000_000, $"{size / 1e6:0.0} MB");
+        }
+        finally { Icons.Init(prev); }
+    }
+
+    /// <summary>A folder with pictures named as in the game goes before everything else.</summary>
+    private static void NamedPictures(Action<string, bool, string> check)
+    {
+        string root = Path.Combine(Path.GetTempPath(), "rro-named-" + Guid.NewGuid().ToString("N")[..6]), prev = Icons.Dir;
+        try
+        {
+            Icons.Init(Path.Combine(root, "icons")); Directory.CreateDirectory(Path.Combine(root, "pictures", "Farm"));
+            foreach (var (name, w) in new[] { ("Eclipse Bottle", 31), ("CollectiToy #3 Figure", 32), ("Farm\\Growing Bush", 33), ("Farm\\Mature Bush", 34), ("Farm\\UV Lamp", 35), ("Farm\\Water Pump", 36), ("Farm\\Fan", 37) })
+                using (var b = new Bitmap(w, 40, PixelFormat.Format32bppArgb)) b.Save(Path.Combine(root, "pictures", name + ".png"), ImageFormat.Png);
+            int W(string key) => (Icons.Get(key) as System.Windows.Media.Imaging.BitmapSource)?.PixelWidth ?? 0;
+            string got = string.Join(" ", new[] { Icons.ItemKey("Eclipse Bottle"), Icons.ItemKey("CollectiToy #3 Figure"), "plant-Uncommon", "plant-Epic", "plant-Legendary", Icons.Ripe, "boost-0", "boost-1", "boost-2" }.Select(W));
+            check("named pictures: found by the name in the game", got == "31 32 33 33 33 34 35 36 37", got);
+            check("named pictures: used to know items on screen", Icons.Art("Eclipse Bottle") != null && Icons.Art("Fine Wine Bottle") == null, "");
+        }
+        finally { Icons.Init(prev); try { Directory.Delete(root, true); } catch { } }
     }
 
     private static void Shipped(Store s, Action<string, bool, string> check)

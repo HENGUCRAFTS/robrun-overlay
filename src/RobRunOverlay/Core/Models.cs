@@ -264,11 +264,13 @@ public sealed class FarmTable
     public List<DateTime?> PlantedAt { get; set; } = Enumerable.Repeat<DateTime?>(null, 6).ToList();
     /// <summary>Rarity of each installed boost: [0] UV lamp, [1] water pump, [2] fan. Unknown = not installed.</summary>
     public List<Rarity> BoostRarity { get; set; } = Enumerable.Repeat(Rarity.Unknown, 3).ToList();
-    /// <summary>Layout set by hand in the farm editor: screen reads only update timing, never the plants or boosts.</summary>
+    /// <summary>Changed in the farm editor since the game's own screen was last read: its plants may sit in other holes there.</summary>
     public bool Manual { get; set; }
     /// <summary>Bars per slot at the last grow table read used to measure growth speed (null = no bar). See <see cref="LastReadAt"/>.</summary>
     public List<double?> LastRead { get; set; } = Enumerable.Repeat<double?>(null, 6).ToList();
     public DateTime? LastReadAt { get; set; }
+    /// <summary>When the whole table was last read with nothing covering it (null: something may have changed since).</summary>
+    public DateTime? SettledAt { get; set; }
 }
 
 public sealed class FarmState
@@ -286,7 +288,9 @@ public sealed class FarmState
     public List<DateTime> HarvestLog { get; set; } = new();
     /// <summary>Legacy (data version 2): growth per hour with no boosts. Unused since v3.</summary>
     public double BaseRatePerHour { get; set; }
-    /// <summary>Data version: 2 = tables read from the grow table screen with full-grid probing; 3 = per-slot timers.</summary>
+    /// <summary>The most tables harvested in one visit: how many there are at least.</summary>
+    public int MostHarvests { get; set; }
+    /// <summary>Data version: 2 = tables read from the grow table screen with full-grid probing; 3 = per-slot timers; 4 = no tables from half-covered screens.</summary>
     public int Version { get; set; }
     /// <summary>Minutes a plant takes to grow with no boosts. Measured 2026-12-17: about 45 min at +26%, so about 56 at +0%.</summary>
     public double GrowMinutes { get; set; } = 56;
@@ -316,7 +320,8 @@ public sealed class Session
     public DateTime? LastCashAt { get; set; }
     /// <summary>Clean money in the laundering desk's storage, and cash taken out of it not yet seen in the wallet.</summary>
     public long? LastDesk { get; set; }
-    public long PendingTransfer { get; set; }
+    /// <summary>Money was moved between wallet and laundry table, so a wallet of $0 can be right.</summary>
+    public bool DeskMoves { get; set; }
     /// <summary>Last time the overlay saved this session (on a crash, the session ended around here).</summary>
     public DateTime? LastSeen { get; set; }
     /// <summary>Time the overlay was not running inside this session (a resumed session skips the gap).</summary>

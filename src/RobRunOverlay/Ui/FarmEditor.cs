@@ -193,9 +193,9 @@ internal static class DrawnIcons
     public static ImageSource Trash() => Get("trash", BuildTrash);
 
     /// <summary>The captured icon if there is one, else the drawn one.</summary>
-    public static ImageSource PlantOrCaptured(Rarity r, out bool captured)
+    public static ImageSource PlantOrCaptured(Rarity r, out bool captured, bool ripe = false)
     {
-        var img = Icons.Get("plant-" + (r is Rarity.Uncommon or Rarity.Epic or Rarity.Legendary ? r : Rarity.Uncommon));
+        var img = (ripe ? Icons.Get(Icons.Ripe) : null) ?? Icons.Get("plant-" + (r is Rarity.Uncommon or Rarity.Epic or Rarity.Legendary ? r : Rarity.Uncommon));
         if (r == Rarity.Legendary) img ??= Icons.Get("plant-Epic");   // the same plant; the gold tile behind it tells them apart
         captured = img != null;
         return img ?? Plant(r);
@@ -1065,6 +1065,7 @@ public sealed class FarmEditor : StackPanel
                 _track[i].Visibility = p == null ? Visibility.Collapsed : Visibility.Visible;
                 ((ScaleTransform)_fill[i].RenderTransform).ScaleX = Math.Clamp(p ?? 0, 0, 1);
                 _fill[i].Background = p >= 1 ? Theme.Lime : BarFill;
+                if (T.Slots[i] != Rarity.Unknown) _plantImg[i].Source = DrawnIcons.PlantOrCaptured(T.Slots[i], out _, p >= 1);
             }
             var (text, ready, timed) = FarmEdit.TimerText(_e.F, T, now);
             // "not timed: press Harvested" goes on two lines, like the time and its cycle.

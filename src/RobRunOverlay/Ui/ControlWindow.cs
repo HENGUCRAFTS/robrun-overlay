@@ -564,7 +564,7 @@ public sealed class ControlWindow : Window
     private UIElement CollectionsPage()
     {
         var st = _s.Settings;
-        var p = Page("Collections", "Open your Collection Table in game and point at an item. The overlay finds the set and shows what's missing.");
+        var p = Page("Collections", "Open your Collection Table in game and the overlay shows what's missing. If it doesn't know the set, point at an item.");
         void Changed() { _s.NotifyChanged(); _refreshOverlay(); }
 
         // What the list in game shows.
